@@ -93,18 +93,18 @@ function renderAuth(mode, msg) {
         <input class="input mono" id="suEmp" inputmode="numeric" pattern="\\d*" placeholder="เช่น 220304" required>
         <div class="preview" id="suPreview">User Name: –</div>
         <label class="lb" for="suPass">Password</label>
-        <input class="input" id="suPass" type="password" autocomplete="new-password" maxlength="8" required>
+        <input class="input" id="suPass" type="password" autocomplete="new-password" required>
         <ul class="rules" id="suRules">
           <li data-r="len">6–8 ตัว</li><li data-r="alpha">มีตัวอักษรภาษาอังกฤษ</li>
           <li data-r="digit">มีตัวเลข</li><li data-r="only">ใช้เฉพาะตัวอักษรและตัวเลข</li></ul>
         <label class="lb" for="suPass2">ยืนยัน Password</label>
-        <input class="input" id="suPass2" type="password" autocomplete="new-password" maxlength="8" required>
+        <input class="input" id="suPass2" type="password" autocomplete="new-password" required>
       ` : `
         <label class="lb" for="liUser">User Name</label>
         <input class="input" id="liUser" autocomplete="username" autocapitalize="none" placeholder="ชื่อภาษาอังกฤษ(รหัสพนักงาน)" required>
         <div class="help">เช่น Somchai(220304)</div>
         <label class="lb" for="liPass">Password</label>
-        <input class="input" id="liPass" type="password" autocomplete="current-password" maxlength="8" required>
+        <input class="input" id="liPass" type="password" autocomplete="current-password" required>
       `}
       <div class="err" id="authErr" ${msg ? '' : 'hidden'}>${esc(msg || '')}</div>
       <button class="btn primary block" id="authBtn" style="margin-top:18px">${signup ? 'สร้างบัญชี' : 'เข้าสู่ระบบ'}</button>
@@ -568,7 +568,7 @@ async function openUsers() {
           <button class="btn" data-act="role" type="button">${u.role === 'admin' ? 'เปลี่ยนเป็น User' : 'ตั้งเป็น Admin'}</button>
           <button class="btn" data-act="active" type="button">${u.active ? 'ระงับบัญชี' : 'เปิดใช้งาน'}</button>
           <button class="btn" data-act="pass" type="button">ตั้ง Password ใหม่</button></div>
-          <div class="passbox" hidden><input class="input" type="text" maxlength="8" placeholder="Password ใหม่ 6–8 ตัว อักษร+ตัวเลข" autocomplete="off">
+          <div class="passbox" hidden><input class="input" type="text" placeholder="Password ใหม่ 6–8 ตัว อักษร+ตัวเลข" autocomplete="off">
             <button class="btn primary block" data-act="passgo" type="button" style="margin-top:8px">บันทึก Password</button></div>`}
       </div>`).join('')}</div>`;
     body.querySelector('.list').onclick = async e => {
@@ -622,7 +622,7 @@ function viewMe() {
     <dl class="kv"><dt>User Name</dt><dd class="mono">${esc(S.me.username)}</dd><dt>ชื่อ</dt><dd>${esc(S.me.name_en)}</dd>
       <dt>รหัสพนักงาน</dt><dd class="mono">${esc(S.me.emp_id)}</dd><dt>สิทธิ์</dt><dd>${S.me.role === 'admin' ? 'Admin · เพิ่ม/แก้ไขข้อมูลได้' : 'User · ดู ค้นหา แจ้งผลสำรวจ'}</dd></dl>
     <div class="sec">เปลี่ยน Password</div>
-    <div class="card"><input class="input" id="npw" type="password" maxlength="8" autocomplete="new-password" placeholder="Password ใหม่ 6–8 ตัว อักษร+ตัวเลข">
+    <div class="card"><input class="input" id="npw" type="password" autocomplete="new-password" placeholder="Password ใหม่ 6–8 ตัว อักษร+ตัวเลข">
       <button class="btn primary block" id="npwGo" type="button" style="margin-top:10px">บันทึก Password ใหม่</button></div>
     <button class="btn block" id="logout" type="button" style="margin-top:20px">ออกจากระบบ</button>`;
   $('#npwGo').onclick = async () => {
