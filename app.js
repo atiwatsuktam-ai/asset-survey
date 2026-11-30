@@ -62,8 +62,9 @@ const errText = e => (e && (e.message || e.error_description || e.error)) || Str
 
 // ---------- state ----------
 const S = { me: null, tab: 'search', q: '', company: '', filter: 'all', rows: [], total: 0, page: 0, loading: false,
-  companies: [], stats: null, surveyScope: 'mine' };
-try { S.company = localStorage.getItem('asset-survey.company') || ''; } catch {}
+  companies: [], stats: null, surveyScope: 'mine', jobs: null, jobId: null, jobFilter: 'open', jobsSeg: 'jobs',
+  dashDim: 'company', dashCo: '', printMode: 'all' };
+try { S.company = localStorage.getItem('asset-survey.company') || ''; S.jobId = +localStorage.getItem('asset-survey.job') || null; } catch {}
 
 // ---------- auth ----------
 async function boot() {
@@ -160,22 +161,29 @@ const ICON = {
   survey: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="m9 12 2 2 4-4M9 7h6"/></svg>',
   admin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>',
   me: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+  jobs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 3v2h6V3M9 10h6M9 14h6M9 18h3"/></svg>',
+  dash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/></svg>',
+  report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8.5 15l2.5 2.5 4.5-5"/></svg>',
+  print: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3h10v6M7 18H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="7"/></svg>',
 };
 function renderShell() {
   const isAdmin = S.me.role === 'admin';
-  const tabs = [['search', 'ค้นหา'], ['survey', 'ผลสำรวจ'], ...(isAdmin ? [['admin', 'จัดการ']] : []), ['me', 'บัญชี']];
-  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'search';
+  const tabs = [['search', 'ค้นหา'], ['jobs', 'งานสำรวจ'], ['dash', 'แดชบอร์ด'], ['report', 'สรุปผล'], ['print', 'พิมพ์'],
+    ...(isAdmin ? [['admin', 'จัดการ']] : [])];
+  if (S.tab !== 'me' && !tabs.some(t => t[0] === S.tab)) S.tab = 'search';
   app.innerHTML = `
-    <header class="topbar pad"><div class="row">
+    <header class="topbar pad noprint"><div class="row">
       <div class="logo"><div class="mark">AS</div><div><b>Asset Survey</b><span>S/4HANA Fixed Assets</span></div></div>
-      <div class="who" title="${esc(S.me.username)}">${isAdmin ? '★ ' : ''}${esc(S.me.username)}</div></div>
+      <button class="who" id="who" type="button" title="บัญชีของฉัน" ${S.tab === 'me' ? 'aria-current="page"' : ''}>${isAdmin ? '★ ' : ''}${esc(S.me.username)}</button></div>
       <div class="beta">App อยู่ระหว่างการทดลองใช้งาน</div></header>
     <main class="pad" id="view"></main>
-    <nav class="nav"><div class="in">${tabs.map(([k, l]) =>
+    <nav class="nav noprint"><div class="in">${tabs.map(([k, l]) =>
       `<button type="button" data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${ICON[k]}${l}</button>`).join('')}</div></nav>`;
-  app.querySelectorAll('.nav button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderShell(); window.scrollTo(0, 0); });
-  ({ search: viewSearch, survey: viewSurveys, admin: viewAdmin, me: viewMe })[S.tab]();
+  app.querySelectorAll('.nav button').forEach(b => b.onclick = () => go(b.dataset.tab));
+  $('#who').onclick = () => go('me');
+  ({ search: viewSearch, jobs: viewJobs, dash: viewDash, report: viewReport, print: viewPrint, admin: viewAdmin, me: viewMe })[S.tab]();
 }
+function go(tab) { document.querySelectorAll('.sheet').forEach(s => s.remove()); document.body.style.overflow = ''; S.tab = tab; renderShell(); window.scrollTo(0, 0); }
 
 // ---------- ค้นหา ----------
 async function viewSearch() {
@@ -273,7 +281,7 @@ function openSheet(title, bodyHtml, footHtml) {
   return { el, close };
 }
 
-async function openAsset(id) {
+async function openAsset(id, ctx = {}) {
   const sh = openSheet('รายละเอียดสินทรัพย์', '<div class="loading">กำลังโหลด…</div>');
   const [{ data: a, error }, { data: hist }] = await Promise.all([
     sb.from('assets').select('*').eq('id', id).single(),
@@ -303,8 +311,8 @@ async function openAsset(id) {
   foot.innerHTML = `<div class="in">${isAdmin ? '<button class="btn" id="aEdit" type="button">แก้ไขข้อมูล</button>' : ''}
     <button class="btn primary" id="aSurvey" type="button">แจ้งผลสำรวจ</button></div>`;
   sh.el.appendChild(foot);
-  $('#aSurvey', sh.el).onclick = () => openSurveyForm(a, () => { sh.close(); openAsset(id); });
-  if (isAdmin) $('#aEdit', sh.el).onclick = () => openAssetForm(a, () => { sh.close(); openAsset(id); });
+  $('#aSurvey', sh.el).onclick = () => openSurveyForm(a, () => { sh.close(); openAsset(id, ctx); ctx.onSurvey && ctx.onSurvey(); }, ctx.jobId);
+  if (isAdmin) $('#aEdit', sh.el).onclick = () => openAssetForm(a, () => { sh.close(); openAsset(id, ctx); });
   loadPhotos(sh.el);
 }
 function histCard(h) {
@@ -322,11 +330,12 @@ async function loadPhotos(root) {
 }
 
 // ---------- แจ้งผลสำรวจ ----------
-function openSurveyForm(a, done) {
+function openSurveyForm(a, done, jobId) {
   let result = '', photo = null;
   const sh = openSheet('แจ้งผลสำรวจ', `
     <div class="muted small">${esc(a.company_code)} · <span class="mono">${esc(a.asset_no)}-${a.sub_no}</span></div>
     <div class="d-title" style="font-size:18px">${esc(a.description)}</div>
+    <div id="sJobWrap" hidden><label class="lb" for="sJob">งานสำรวจ</label><select id="sJob"></select></div>
     <label class="lb">ผลการสำรวจ</label>
     <div class="results" id="sRes">${Object.entries(RESULT).map(([k, r]) =>
       `<button type="button" class="res" data-r="${k}" aria-pressed="false"><span class="ic" style="color:${r.color}">${r.ic}</span>${r.label}</button>`).join('')}</div>
@@ -342,6 +351,15 @@ function openSurveyForm(a, done) {
     <div class="err" id="sErr" hidden></div>`,
     `<button class="btn primary" id="sSave" type="button">บันทึกผลสำรวจ</button>`);
   const el = sh.el;
+  // งานสำรวจที่ยังเปิดอยู่และมีสินทรัพย์นี้
+  sb.from('survey_job_assets').select('job_id, survey_jobs!inner(code,title,status)').eq('asset_id', a.id).eq('survey_jobs.status', 'open')
+    .then(({ data }) => {
+      const list = data || [], sel = $('#sJob', el); if (!sel) return;
+      sel.innerHTML = '<option value="">ไม่ระบุงาน</option>' + list.map(x =>
+        `<option value="${x.job_id}">${esc(x.survey_jobs.code)} · ${esc(x.survey_jobs.title)}</option>`).join('');
+      const def = jobId && list.some(x => x.job_id === jobId) ? jobId : list.length === 1 ? list[0].job_id : '';
+      sel.value = def ? String(def) : ''; $('#sJobWrap', el).hidden = !list.length;
+    });
   $('#sRes', el).onclick = e => { const b = e.target.closest('[data-r]'); if (!b) return; result = b.dataset.r;
     el.querySelectorAll('.res').forEach(x => x.setAttribute('aria-pressed', String(x === b))); };
   $('#sPhoto', el).onchange = async e => {
@@ -362,7 +380,7 @@ function openSurveyForm(a, done) {
       }
       const { error } = await sb.from('surveys').insert({ asset_id: a.id, result, photo_path,
         location_found: $('#sLoc', el).value.trim() || null, holder: $('#sHolder', el).value.trim() || null,
-        remark: $('#sRemark', el).value.trim() || null, surveyed_by: S.me.id });
+        remark: $('#sRemark', el).value.trim() || null, surveyed_by: S.me.id, job_id: +$('#sJob', el).value || null });
       if (error) throw error;
       toast('บันทึกผลสำรวจแล้ว');
       S.rows = S.rows.map(r => r.id === a.id ? { ...r, last_result: result } : r);
@@ -385,10 +403,9 @@ function shrinkImage(file, max, quality) {
 }
 
 // ---------- ผลสำรวจ ----------
-async function viewSurveys() {
-  const v = $('#view'); const isAdmin = S.me.role === 'admin';
-  v.innerHTML = `<h2 class="title">ผลการสำรวจ</h2>
-    <div class="seg" id="scope"><button type="button" data-s="mine">ของฉัน</button><button type="button" data-s="all">ทั้งหมด</button></div>
+async function viewSurveys(v) {
+  const isAdmin = S.me.role === 'admin';
+  v.innerHTML = `<div class="seg" id="scope" style="margin-top:12px"><button type="button" data-s="mine">ของฉัน</button><button type="button" data-s="all">ทั้งหมด</button></div>
     ${isAdmin ? '<div style="margin-top:10px"><button class="btn sky block" id="sCopy" type="button">⧉ คัดลอกผลสำรวจทั้งหมดไป Excel</button></div>' : ''}
     <div class="count" id="sCount"></div><div class="list" id="sList"><div class="loading">กำลังโหลด…</div></div>`;
   const paint = () => v.querySelectorAll('#scope button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === S.surveyScope)));
@@ -737,6 +754,426 @@ function openStaff() {
     toast(`เปิดสิทธิ์ ${loginOf(s)} (${s.emp_id}) แล้ว`); ev.target.reset(); $('#stQ', el).value = s.emp_id; load(); sum();
   };
   sum(); load();
+}
+
+// ---------- งานสำรวจ ----------
+const JOB_TYPE = {
+  company: { label: 'By Company', th: 'สำรวจทั้งบริษัท', scope: 'บริษัท' },
+  location: { label: 'By Location', th: 'สำรวจตาม Location', scope: 'Location' },
+  personal: { label: 'By Personal', th: 'สำรวจตามผู้ถือครอง', scope: 'ผู้ถือครอง' },
+  cost_center: { label: 'By Cost Center', th: 'สำรวจตาม Cost Center', scope: 'Cost Center' },
+  job: { label: 'By Job', th: 'เลือกรายการสินทรัพย์เอง', scope: 'รายการที่เลือก' },
+};
+const jobStatusPill = j => j.status === 'confirmed' ? '<span class="pill p-ok">ยืนยันผลแล้ว</span>' : '<span class="pill p-sky">กำลังสำรวจ</span>';
+const jobScopeText = j => j.job_type === 'job' ? 'เลือกรายการเอง' + (j.company_code ? ' · บริษัท ' + j.company_code : '')
+  : j.job_type === 'company' ? 'บริษัท ' + j.company_code
+  : `${JOB_TYPE[j.job_type].scope}: ${j.scope_value || '(ไม่ระบุ)'}${j.company_code ? ' · บริษัท ' + j.company_code : ''}`;
+const pct = (a, b) => b ? a / b * 100 : 0;
+const fmtP = p => (p > 0 && p < 10 ? p.toFixed(1) : Math.round(p)) + '%';
+const resultBar = s => `<div class="bar">${Object.keys(RESULT).map(k =>
+  `<span style="width:${pct(s[k], s.total).toFixed(2)}%;background:${RESULT[k].color}"></span>`).join('')}</div>`;
+const resultLegend = s => `<div class="legend">${Object.entries(RESULT).map(([k, r]) =>
+  `<span><i style="background:${r.color}"></i>${r.label} ${fmtN(s[k])}</span>`).join('')}<span><i style="background:var(--idle)"></i>ยังไม่สำรวจ ${fmtN(s.total - s.surveyed)}</span></div>`;
+const tokFilter = (q, text) => { text.toLowerCase().split(/\s+/).filter(Boolean).forEach(t => { q = q.ilike('search_text', '%' + t.replace(/[%_\\]/g, m => '\\' + m) + '%'); }); return q; };
+async function loadJobs(force) {
+  if (S.jobs && !force) return S.jobs;
+  const { data, error } = await sb.from('survey_jobs').select('id,code,title,job_type,company_code,scope_value,status').order('id', { ascending: false });
+  if (error) throw error;
+  return (S.jobs = data);
+}
+async function ensureCompanies() { if (!S.companies.length) { const { data } = await sb.rpc('company_list'); S.companies = data || []; } return S.companies; }
+const jobOptions = (sel, allLabel) => (allLabel ? `<option value="">${esc(allLabel)}</option>` : '') + (S.jobs || []).map(j =>
+  `<option value="${j.id}" ${String(sel) === String(j.id) ? 'selected' : ''}>${esc(j.code)} · ${esc(j.title)}${j.status === 'confirmed' ? ' ✓' : ''}</option>`).join('');
+function setJob(id) { S.jobId = id ? +id : null; try { localStorage.setItem('asset-survey.job', S.jobId || ''); } catch {} }
+const itemHtml = a => `<button class="item" type="button" data-id="${a.asset_id ?? a.id}">
+  <div class="r1"><span class="no">${esc(a.asset_no)}${a.sub_no ? '-' + a.sub_no : ''}</span>${resultPill(a.result ?? a.last_result)}</div>
+  <div class="desc">${esc(a.description)}</div>
+  <div class="meta"><span>${esc(a.company_code)}</span><span>📍 ${esc(a.location || '–')}${a.note ? ' · ' + esc(a.note) : ''}</span>
+    ${a.license_plate ? `<span class="mono">🚚 ${esc(a.license_plate)}</span>` : ''}${a.surveyed_by_name ? `<span>โดย ${esc(a.surveyed_by_name)}</span>` : ''}</div></button>`;
+
+async function viewJobs() {
+  const v = $('#view');
+  v.innerHTML = `<h2 class="title">งานสำรวจ</h2>
+    <div class="seg" id="jSeg"><button type="button" data-s="jobs">งานสำรวจ</button><button type="button" data-s="recent">ผลสำรวจล่าสุด</button></div>
+    <div id="jBody"></div>`;
+  const paint = () => v.querySelectorAll('#jSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === S.jobsSeg)));
+  const body = () => S.jobsSeg === 'recent' ? viewSurveys($('#jBody')) : jobList($('#jBody'));
+  $('#jSeg').onclick = e => { const b = e.target.closest('[data-s]'); if (!b) return; S.jobsSeg = b.dataset.s; paint(); body(); };
+  paint(); body();
+}
+async function jobList(el) {
+  const isAdmin = S.me.role === 'admin';
+  el.innerHTML = `${isAdmin ? '<button class="btn primary block" id="jNew" type="button" style="margin-top:12px">+ สร้างงานสำรวจ</button>' : ''}
+    <div class="chips" id="jF">${[['open', 'กำลังสำรวจ'], ['confirmed', 'ยืนยันผลแล้ว'], ['all', 'ทั้งหมด']].map(([k, l]) =>
+      `<button class="chip" data-f="${k}" aria-pressed="${S.jobFilter === k}">${l}</button>`).join('')}</div>
+    <div class="list" id="jList"><div class="loading">กำลังโหลด…</div></div>`;
+  if (isAdmin) $('#jNew', el).onclick = () => openJobForm(() => jobList(el));
+  $('#jF', el).onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; S.jobFilter = b.dataset.f; jobList(el); };
+  let q = sb.from('survey_job_summary').select('*').order('id', { ascending: false }).limit(100);
+  if (S.jobFilter !== 'all') q = q.eq('status', S.jobFilter);
+  const { data, error } = await q;
+  const list = $('#jList', el); if (!list) return;
+  if (error) { list.innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+  list.innerHTML = data.length ? data.map(j => `<button class="item" type="button" data-id="${j.id}">
+      <div class="r1"><span class="no">${esc(j.code)}</span>${jobStatusPill(j)}</div>
+      <div class="desc">${esc(j.title)}</div>
+      <div class="meta"><span class="pill p-idle">${JOB_TYPE[j.job_type].label}</span><span>${esc(jobScopeText(j))}</span>
+        ${j.due_date ? `<span>กำหนดเสร็จ ${fmtD(j.due_date)}</span>` : ''}</div>
+      ${resultBar(j)}
+      <div class="meta"><span>สำรวจแล้ว ${fmtN(j.surveyed)} / ${fmtN(j.total)} (${fmtP(pct(j.surveyed, j.total))})</span>
+        ${j.not_found ? `<span style="color:var(--crit)">ไม่พบ ${fmtN(j.not_found)}</span>` : ''}</div></button>`).join('')
+    : `<div class="empty">${S.jobFilter === 'confirmed' ? 'ยังไม่มีงานที่ยืนยันผล' : 'ยังไม่มีงานสำรวจ'}${isAdmin ? ' กด “สร้างงานสำรวจ” เพื่อเริ่ม' : ' รอ Admin สร้างงานสำรวจ'}</div>`;
+  list.onclick = e => { const b = e.target.closest('[data-id]'); if (b) openJob(+b.dataset.id, () => jobList(el)); };
+}
+
+async function openJob(id, onChange) {
+  const sh = openSheet('งานสำรวจ', `<div id="jHead"><div class="loading">กำลังโหลด…</div></div>
+    <div class="searchbox" style="margin-top:14px">${ICON.search}<input class="input" id="jq" type="search" enterkeyhint="search" placeholder="ค้นหาในงานนี้ เลขสินทรัพย์ ชื่อ Location"></div>
+    <div class="chips" id="jiF"></div><div class="count" id="jiCount"></div><div class="list" id="jiList"></div>
+    <div class="more"><button class="btn" id="jiMore" type="button" hidden>แสดงเพิ่ม</button></div>`);
+  const el = sh.el, isAdmin = S.me.role === 'admin';
+  let j, filter = 'all', q = '', rows = [], total = 0, page = 0, seq = 0, t;
+  async function head() {
+    const { data, error } = await sb.from('survey_job_summary').select('*').eq('id', id).single();
+    if (error) { $('#jHead', el).innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    j = data; $('.head b', el).textContent = j.code;
+    $('#jHead', el).innerHTML = `<div class="muted small">${JOB_TYPE[j.job_type].label} · ${esc(jobScopeText(j))}</div>
+      <div class="d-title">${esc(j.title)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${jobStatusPill(j)}
+        <span class="muted small">สร้างโดย ${esc(j.created_by_name || '–')} ${fmtDT(j.created_at)}${j.due_date ? ' · กำหนดเสร็จ ' + fmtD(j.due_date) : ''}</span></div>
+      <div class="progress"><div class="top"><div><div class="muted small">สำรวจแล้ว</div>
+        <div class="big">${fmtN(j.surveyed)} <span class="muted small">/ ${fmtN(j.total)} รายการ</span></div></div>
+        <div class="big" style="color:var(--mint)">${fmtP(pct(j.surveyed, j.total))}</div></div>${resultBar(j)}${resultLegend(j)}</div>`;
+    const foot = $('.foot', el) || Object.assign(el.appendChild(document.createElement('div')), { className: 'foot pad' });
+    foot.innerHTML = `<div class="in">${isAdmin && j.status === 'open' ? '<button class="btn danger" id="jDel" type="button">ลบงาน</button>' : ''}
+      <button class="btn primary" id="jRep" type="button">สรุปผลงานนี้</button></div>`;
+    $('#jRep', el).onclick = () => { setJob(id); go('report'); };
+    if ($('#jDel', el)) $('#jDel', el).onclick = async () => {
+      if (!confirm(`ลบงาน ${j.code}? ผลสำรวจที่บันทึกไว้ยังอยู่ แต่จะไม่ผูกกับงานนี้แล้ว`)) return;
+      const { error: e } = await sb.from('survey_jobs').delete().eq('id', id);
+      if (e) return toast(e.message);
+      S.jobs = null; toast('ลบงานแล้ว'); sh.close(); onChange && onChange();
+    };
+  }
+  function chips() {
+    const opts = [['all', 'ทั้งหมด'], ['none', 'ยังไม่สำรวจ'], ...Object.entries(RESULT).map(([k, r]) => [k, r.label])];
+    $('#jiF', el).innerHTML = opts.map(([k, l]) => `<button class="chip" data-f="${k}" aria-pressed="${filter === k}">${l}</button>`).join('');
+  }
+  async function load(reset) {
+    if (reset) { page = 0; rows = []; $('#jiList', el).innerHTML = '<div class="loading">กำลังโหลด…</div>'; }
+    const my = ++seq;
+    let qq = sb.from('survey_job_items').select('asset_id,company_code,asset_no,sub_no,description,location,note,license_plate,result,surveyed_by_name', { count: 'exact' }).eq('job_id', id);
+    qq = tokFilter(qq, q);
+    if (filter === 'none') qq = qq.is('result', null); else if (filter !== 'all') qq = qq.eq('result', filter);
+    const { data, count, error } = await qq.order('company_code').order('asset_no').order('sub_no').range(page * PAGE, page * PAGE + PAGE - 1);
+    if (my !== seq) return;
+    if (error) { $('#jiList', el).innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    rows = rows.concat(data); total = count ?? rows.length; page++;
+    $('#jiCount', el).textContent = `${fmtN(total)} รายการ`;
+    $('#jiList', el).innerHTML = rows.map(itemHtml).join('') || '<div class="empty">ไม่พบรายการ</div>';
+    $('#jiMore', el).hidden = rows.length >= total;
+  }
+  $('#jq', el).addEventListener('input', e => { q = e.target.value; clearTimeout(t); t = setTimeout(() => load(true), 300); });
+  $('#jiF', el).onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f; chips(); load(true); };
+  $('#jiMore', el).onclick = () => load(false);
+  $('#jiList', el).onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return;
+    openAsset(+b.dataset.id, { jobId: id, onSurvey: () => { head(); load(true); onChange && onChange(); } }); };
+  chips(); await head(); load(true);
+}
+
+async function openJobForm(onDone) {
+  await ensureCompanies();
+  let type = 'location', scope = null, scopeLabel = '', scopeN = 0, opts = [], titleTouched = false, pickSeq = 0, shown = [];
+  const picked = new Map();
+  const sh = openSheet('สร้างงานสำรวจ', `
+    <label class="lb">ประเภทการสำรวจ</label>
+    <div class="types" id="fType">${Object.entries(JOB_TYPE).map(([k, t], i) =>
+      `<button type="button" class="res typ" data-t="${k}" aria-pressed="false"><b>${i + 1}. ${t.label}</b><span>${t.th}</span></button>`).join('')}</div>
+    <div id="fCoWrap"><label class="lb" for="fCo">บริษัท</label>
+      <select id="fCo"><option value="">ทุกบริษัท</option>${S.companies.map(c =>
+        `<option value="${esc(c.company_code)}">${esc(c.company_code)} ${esc(c.company_name || '')}</option>`).join('')}</select></div>
+    <div id="fScopeWrap"><label class="lb" id="fScopeLb"></label>
+      <div class="searchbox">${ICON.search}<input class="input" id="fScopeQ" type="search" placeholder="พิมพ์เพื่อค้นหา"></div>
+      <div class="picklist" id="fScope"></div></div>
+    <div id="fPickWrap" hidden><label class="lb">เลือกรายการสินทรัพย์ที่จะสำรวจ</label>
+      <div class="searchbox">${ICON.search}<input class="input" id="fPickQ" type="search" placeholder="เลขสินทรัพย์ ชื่อ ทะเบียนรถ Location"></div>
+      <div class="pickbar"><span id="fPickN">เลือกแล้ว 0 รายการ</span>
+        <span><button class="link" id="fPickAll" type="button">เลือกทั้งหมดที่แสดง</button><button class="link" id="fPickClr" type="button">ล้าง</button></span></div>
+      <div class="picklist" id="fPick"></div></div>
+    <label class="lb" for="fTitle">ชื่องาน</label><input class="input" id="fTitle" placeholder="เช่น ตรวจนับสินทรัพย์ประจำปี 2026">
+    <label class="lb" for="fDue">กำหนดเสร็จ (ไม่บังคับ)</label><input class="input" id="fDue" type="date">
+    <div class="preview" id="fPrev"></div>
+    <div class="help">รหัสงานออกให้อัตโนมัติ รูปแบบ Asset Survey_ปี ค.ศ./เลขรัน 3 หลัก เช่น Asset Survey_${new Date().getFullYear()}/001</div>
+    <div class="err" id="fErr" hidden></div>`,
+    `<button class="btn primary" id="fGo" type="button">สร้างงานสำรวจ</button>`);
+  const el = sh.el;
+  const co = () => $('#fCo', el).value;
+  function autoTitle() {
+    if (titleTouched) return;
+    const c = co();
+    $('#fTitle', el).value = type === 'job' ? `สำรวจรายการที่เลือก${c ? ' บริษัท ' + c : ''}`
+      : scope == null ? '' : `${JOB_TYPE[type].th} ${scopeLabel}${type !== 'company' && c ? ' (' + c + ')' : ''}`;
+  }
+  function preview() {
+    const n = type === 'job' ? picked.size : scope == null ? 0 : scopeN;
+    $('#fPrev', el).textContent = n ? `งานนี้จะมีสินทรัพย์ ${fmtN(n)} รายการ` : type === 'job' ? 'ยังไม่ได้เลือกรายการ' : `เลือก${JOB_TYPE[type].scope}ก่อน`;
+    autoTitle();
+  }
+  function setType(t) {
+    type = t; scope = null; scopeLabel = ''; scopeN = 0;
+    el.querySelectorAll('#fType .typ').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
+    $('#fCoWrap', el).hidden = t === 'company';
+    $('#fScopeWrap', el).hidden = t === 'job';
+    $('#fPickWrap', el).hidden = t !== 'job';
+    $('#fScopeLb', el).textContent = `เลือก${JOB_TYPE[t].scope}`;
+    $('#fScopeQ', el).value = '';
+    if (t === 'job') pickSearch(); else loadScope();
+    preview();
+  }
+  async function loadScope() {
+    $('#fScope', el).innerHTML = '<div class="loading">กำลังโหลด…</div>';
+    const { data, error } = await sb.rpc('survey_scope_options', { p_type: type, p_company: type === 'company' ? null : co() || null });
+    if (error) { $('#fScope', el).innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    opts = data; paintScope();
+  }
+  function paintScope() {
+    const f = $('#fScopeQ', el).value.trim().toLowerCase();
+    const list = opts.filter(o => !f || (o.label || o.value || '').toLowerCase().includes(f)).slice(0, 80);
+    $('#fScope', el).innerHTML = list.map(o => `<button type="button" class="pick" data-v="${esc(o.value)}" aria-pressed="${scope === o.value}">
+        <span>${esc(o.label || o.value || '(ไม่ระบุ)')}</span><span class="muted small">${fmtN(o.n)} รายการ</span></button>`).join('')
+      || '<div class="muted small" style="padding:10px">ไม่พบ</div>';
+  }
+  async function pickSearch() {
+    const my = ++pickSeq;
+    let q = sb.from('asset_list').select('id,company_code,asset_no,sub_no,description,location,last_result');
+    q = tokFilter(q, $('#fPickQ', el).value);
+    if (co()) q = q.eq('company_code', co());
+    const { data, error } = await q.order('company_code').order('asset_no').order('sub_no').limit(100);
+    if (my !== pickSeq) return;
+    if (error) { $('#fPick', el).innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    shown = data; paintPick();
+  }
+  function paintPick() {
+    $('#fPickN', el).textContent = `เลือกแล้ว ${fmtN(picked.size)} รายการ`;
+    $('#fPick', el).innerHTML = shown.map(a => `<button type="button" class="pick chk" data-id="${a.id}" aria-pressed="${picked.has(a.id)}">
+        <span><span class="mono">${esc(a.company_code)} ${esc(a.asset_no)}-${a.sub_no}</span><br>${esc(a.description)}</span>
+        <span class="muted small">${esc(a.location || '')}</span></button>`).join('') || '<div class="muted small" style="padding:10px">ไม่พบรายการ</div>';
+    preview();
+  }
+  let st;
+  $('#fType', el).onclick = e => { const b = e.target.closest('[data-t]'); if (b) setType(b.dataset.t); };
+  $('#fCo', el).onchange = () => { scope = null; type === 'job' ? pickSearch() : loadScope(); preview(); };
+  $('#fScopeQ', el).addEventListener('input', paintScope);
+  $('#fScope', el).onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return;
+    const o = opts.find(x => x.value === b.dataset.v); scope = o.value; scopeN = o.n;
+    scopeLabel = type === 'company' ? o.label : (o.value || '(ไม่ระบุ)'); paintScope(); preview(); };
+  $('#fPickQ', el).addEventListener('input', () => { clearTimeout(st); st = setTimeout(pickSearch, 300); });
+  $('#fPick', el).onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const id = +b.dataset.id;
+    picked.has(id) ? picked.delete(id) : picked.set(id, true); paintPick(); };
+  $('#fPickAll', el).onclick = () => { shown.forEach(a => picked.set(a.id, true)); paintPick(); };
+  $('#fPickClr', el).onclick = () => { picked.clear(); paintPick(); };
+  $('#fTitle', el).addEventListener('input', () => { titleTouched = true; });
+  $('#fGo', el).onclick = async () => {
+    const err = $('#fErr', el); err.hidden = true;
+    const fail = m => { err.textContent = m; err.hidden = false; };
+    if (type === 'job' ? !picked.size : scope == null) return fail(type === 'job' ? 'เลือกสินทรัพย์อย่างน้อย 1 รายการ' : `เลือก${JOB_TYPE[type].scope}ก่อน`);
+    const title = $('#fTitle', el).value.trim(); if (!title) return fail('กรอกชื่องาน');
+    const btn = $('#fGo', el); btn.disabled = true; btn.textContent = 'กำลังสร้าง…';
+    const { data, error } = await sb.rpc('create_survey_job', { p_type: type, p_title: title,
+      p_company: type === 'company' ? scope : co() || null, p_scope: ['location', 'personal', 'cost_center'].includes(type) ? scope : null,
+      p_asset_ids: type === 'job' ? [...picked.keys()] : null, p_due: $('#fDue', el).value || null });
+    if (error) { btn.disabled = false; btn.textContent = 'สร้างงานสำรวจ'; return fail(error.message); }
+    S.jobs = null; setJob(data.id);
+    toast(`สร้าง ${data.code} แล้ว (${fmtN(data.total)} รายการ)`);
+    sh.close(); onDone && onDone(); openJob(data.id, onDone);
+  };
+  setType('location');
+}
+
+// ---------- แดชบอร์ด ----------
+const DIMS = [['company', 'บริษัท'], ['location', 'Location'], ['cost_center', 'Cost Center'], ['personal', 'ผู้ถือครอง'], ['class', 'Asset Class']];
+async function viewDash() {
+  const v = $('#view');
+  v.innerHTML = `<h2 class="title">แดชบอร์ดผลสำรวจ</h2><div class="loading">กำลังโหลด…</div>`;
+  await Promise.all([loadJobs().catch(() => []), ensureCompanies()]);
+  if (S.jobId && !S.jobs.some(j => j.id === S.jobId)) setJob(null);
+  v.innerHTML = `<h2 class="title">แดชบอร์ดผลสำรวจ</h2>
+    <select id="dJob" aria-label="งานสำรวจ">${jobOptions(S.jobId || '', 'ทุกสินทรัพย์ (ไม่แยกงาน)')}</select>
+    <select id="dCo" aria-label="บริษัท" style="margin-top:8px" ${S.jobId ? 'hidden' : ''}><option value="">ทุกบริษัท</option>${S.companies.map(c =>
+      `<option value="${esc(c.company_code)}" ${S.dashCo === c.company_code ? 'selected' : ''}>${esc(c.company_code)} ${esc(c.company_name || '')}</option>`).join('')}</select>
+    <div id="dBody"><div class="loading">กำลังโหลด…</div></div>`;
+  $('#dJob').onchange = e => { setJob(e.target.value); viewDash(); };
+  $('#dCo').onchange = e => { S.dashCo = e.target.value; paint(); };
+  paint();
+  async function paint() {
+    const job = S.jobId, co = job ? null : S.dashCo || null, body = $('#dBody');
+    body.innerHTML = '<div class="loading">กำลังโหลด…</div>';
+    const [st, br, act] = await Promise.all([
+      job ? sb.from('survey_job_summary').select('*').eq('id', job).single()
+        : sb.rpc('survey_stats', { p_company: co }).then(r => ({ data: r.data?.[0], error: r.error })),
+      sb.rpc('survey_breakdown', { p_job: job, p_dim: S.dashDim, p_company: co, p_limit: 12 }),
+      sb.rpc('survey_activity', { p_job: job, p_company: co, p_days: 30 }),
+    ]);
+    const err = st.error || br.error || act.error;
+    if (err) { body.innerHTML = `<div class="err">${esc(err.message)}</div>`; return; }
+    const s = st.data, p = pct(s.surveyed, s.total);
+    const kpi = (label, n, sub, color) => `<div class="kpi"><div class="muted small">${label}</div>
+      <div class="kv-n" ${color ? `style="color:${color}"` : ''}>${fmtN(n)}</div><div class="muted small">${sub}</div></div>`;
+    const days = [], m = new Map((act.data.daily || []).map(d => [d.d, d.n]));
+    for (let i = 29; i >= 0; i--) { const d = new Date(Date.now() - i * 864e5 + 7 * 36e5).toISOString().slice(0, 10); days.push([d, m.get(d) || 0]); }
+    const maxD = Math.max(1, ...days.map(d => d[1])), people = act.data.people || [], maxP = Math.max(1, ...people.map(x => x.n));
+    body.innerHTML = `
+      ${job ? `<div class="muted small" style="margin-top:12px">${JOB_TYPE[s.job_type].label} · ${esc(jobScopeText(s))} · ${jobStatusPill(s)}</div>` : ''}
+      <div class="progress" style="margin-top:12px"><div class="top"><div><div class="muted small">ความคืบหน้า</div>
+        <div class="big">${fmtN(s.surveyed)} <span class="muted small">/ ${fmtN(s.total)} รายการ</span></div></div>
+        <div class="ring" style="--p:${p.toFixed(1)}"><span>${fmtP(p)}</span></div></div>${resultBar(s)}${resultLegend(s)}</div>
+      <div class="kpis">
+        ${kpi('ยังไม่สำรวจ', s.total - s.surveyed, fmtP(pct(s.total - s.surveyed, s.total)) + ' ของทั้งหมด', 'var(--idle)')}
+        ${Object.entries(RESULT).map(([k, r]) => kpi(r.label, s[k], fmtP(pct(s[k], s.surveyed)) + ' ของที่สำรวจ', r.color)).join('')}
+      </div>
+      <div class="sec">แยกตาม</div>
+      <div class="chips" id="dDim" style="padding-top:0">${DIMS.map(([k, l]) => `<button class="chip" data-d="${k}" aria-pressed="${S.dashDim === k}">${l}</button>`).join('')}</div>
+      <div class="card brk">${br.data.map(r => `<div class="brow"><div class="bl"><span>${esc(S.dashDim === 'class' && CLASS_NAME[r.grp] ? r.grp + ' ' + CLASS_NAME[r.grp] : r.grp)}</span>
+          <span class="mono small">${fmtN(r.surveyed)}/${fmtN(r.total)} · ${fmtP(pct(r.surveyed, r.total))}</span></div>${resultBar(r)}</div>`).join('') || '<div class="muted small">ไม่มีข้อมูล</div>'}
+        <div class="muted small" style="margin-top:6px">แสดง 12 กลุ่มที่มีสินทรัพย์มากที่สุด</div></div>
+      <div class="sec">จำนวนที่สำรวจรายวัน (30 วันล่าสุด)</div>
+      <div class="card"><div class="spark">${days.map(([d, n]) => `<span title="${fmtD(d)}: ${n} รายการ" style="height:${n ? Math.max(4, n / maxD * 100) : 0}%"></span>`).join('')}</div>
+        <div class="axis"><span>${fmtD(days[0][0])}</span><span>สูงสุด ${fmtN(maxD === 1 && !days.some(d => d[1]) ? 0 : maxD)} รายการ/วัน</span><span>${fmtD(days[29][0])}</span></div></div>
+      <div class="sec">ผู้สำรวจ</div>
+      <div class="card brk">${people.map(x => `<div class="brow"><div class="bl"><span>${esc(x.who)}</span><span class="mono small">${fmtN(x.n)}</span></div>
+          <div class="bar"><span style="width:${(x.n / maxP * 100).toFixed(1)}%;background:var(--sky)"></span></div></div>`).join('') || '<div class="muted small">ยังไม่มีผลสำรวจ</div>'}</div>`;
+    $('#dDim').onclick = e => { const b = e.target.closest('[data-d]'); if (!b) return; S.dashDim = b.dataset.d; paint(); };
+  }
+}
+
+// ---------- สรุปรายงานผลสำรวจ + ยืนยันผล ----------
+async function pickReportJob(v, title) {
+  v.innerHTML = `<h2 class="title">${title}</h2><div class="loading">กำลังโหลด…</div>`;
+  try { await loadJobs(true); } catch (e) { v.innerHTML += `<div class="err">${esc(errText(e))}</div>`; return false; }
+  if (!S.jobs.length) { v.innerHTML = `<h2 class="title">${title}</h2><div class="empty">ยังไม่มีงานสำรวจ${S.me.role === 'admin' ? ' สร้างงานได้ที่แท็บ “งานสำรวจ”' : ''}</div>`; return false; }
+  if (!S.jobs.some(j => j.id === S.jobId)) setJob(S.jobs[0].id);
+  return true;
+}
+async function viewReport() {
+  const v = $('#view'), isAdmin = S.me.role === 'admin';
+  if (!await pickReportJob(v, 'สรุปรายงานผลสำรวจ')) return;
+  v.innerHTML = `<h2 class="title">สรุปรายงานผลสำรวจ</h2><select id="rJob" aria-label="งานสำรวจ">${jobOptions(S.jobId)}</select>
+    <div id="rBody"><div class="loading">กำลังโหลด…</div></div>`;
+  $('#rJob').onchange = e => { setJob(e.target.value); viewReport(); };
+  const [{ data: j, error }, { data: ex, count: exN }] = await Promise.all([
+    sb.from('survey_job_summary').select('*').eq('id', S.jobId).single(),
+    sb.from('survey_job_items').select('asset_id,company_code,asset_no,sub_no,description,location,result,location_found,remark,surveyed_by_name,surveyed_at', { count: 'exact' })
+      .eq('job_id', S.jobId).in('result', ['not_found', 'found_damaged', 'other']).order('result').order('asset_no').limit(100),
+  ]);
+  const body = $('#rBody');
+  if (error) { body.innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+  const left = j.total - j.surveyed, kv = (k, val) => `<dt>${k}</dt><dd>${val}</dd>`;
+  const sumRow = (label, n, base, color) => `<tr><td>${color ? `<i class="dot" style="background:${color}"></i>` : ''}${label}</td><td class="mono">${fmtN(n)}</td><td class="mono">${fmtP(pct(n, base))}</td></tr>`;
+  body.innerHTML = `
+    <div class="sec">ข้อมูลงาน</div>
+    <dl class="kv">${kv('รหัสงาน', `<span class="mono">${esc(j.code)}</span>`)}${kv('ชื่องาน', esc(j.title))}
+      ${kv('ประเภท', JOB_TYPE[j.job_type].label + ' · ' + JOB_TYPE[j.job_type].th)}${kv('ขอบเขต', esc(jobScopeText(j)))}
+      ${kv('สร้างโดย', esc(j.created_by_name || '–') + ' · ' + fmtDT(j.created_at))}${kv('กำหนดเสร็จ', j.due_date ? fmtD(j.due_date) : '–')}
+      ${kv('สำรวจล่าสุด', fmtDT(j.last_surveyed_at))}${kv('สถานะ', jobStatusPill(j))}</dl>
+    <div class="sec">ผลการสำรวจ</div>
+    <div class="card"><table class="sum"><thead><tr><th>ผล</th><th>จำนวน</th><th>%</th></tr></thead><tbody>
+      ${sumRow('<b>สินทรัพย์ทั้งหมดในงาน</b>', j.total, j.total)}
+      ${Object.entries(RESULT).map(([k, r]) => sumRow(r.label, j[k], j.total, r.color)).join('')}
+      ${sumRow('ยังไม่สำรวจ', left, j.total, 'var(--idle)')}
+      ${sumRow('<b>สำรวจแล้ว</b>', j.surveyed, j.total)}</tbody></table>${resultBar(j)}</div>
+    <div class="sec">รายการที่ต้องติดตาม (ไม่พบ / ชำรุด / อื่นๆ) ${fmtN(exN || 0)} รายการ</div>
+    <div class="list" id="rEx">${(ex || []).map(h => `<button class="item" type="button" data-id="${h.asset_id}">
+        <div class="r1"><span class="no">${esc(h.asset_no)}${h.sub_no ? '-' + h.sub_no : ''}</span>${resultPill(h.result)}</div>
+        <div class="desc">${esc(h.description)}</div>
+        <div class="meta"><span>📍 ${esc(h.location || '–')}</span>${h.location_found ? `<span>พบที่ ${esc(h.location_found)}</span>` : ''}
+          <span>โดย ${esc(h.surveyed_by_name || '–')}</span></div>${h.remark ? `<div class="small">${esc(h.remark)}</div>` : ''}</button>`).join('')
+      || '<div class="muted small">ไม่มี</div>'}${exN > 100 ? '<div class="muted small">แสดง 100 รายการแรก ดูทั้งหมดได้ที่แท็บพิมพ์</div>' : ''}</div>
+    <div class="sec">ยืนยันผลสำรวจ</div>
+    <div class="card" id="rConfirm"></div>
+    <button class="btn sky block" id="rPrint" type="button" style="margin-top:14px">🖨 ไปหน้าพิมพ์รายงาน</button>`;
+  $('#rEx').onclick = e => { const b = e.target.closest('[data-id]'); if (b) openAsset(+b.dataset.id, { jobId: j.id }); };
+  $('#rPrint').onclick = () => go('print');
+  const c = $('#rConfirm');
+  if (j.status === 'confirmed') {
+    c.innerHTML = `<div class="okmsg" style="margin-top:0">✓ ยืนยันผลแล้ว โดย ${esc(j.confirmed_by_name || '–')} เมื่อ ${fmtDT(j.confirmed_at)}</div>
+      <dl class="kv" style="margin-top:12px"><dt>ผู้ตรวจนับ</dt><dd>${esc(j.counters || '–')}</dd><dt>หมายเหตุ</dt><dd>${esc(j.confirm_note || '–')}</dd></dl>
+      ${isAdmin ? '<button class="btn block" id="rReopen" type="button" style="margin-top:12px">ยกเลิกการยืนยัน (เปิดให้สำรวจต่อ)</button>' : ''}`;
+    if (isAdmin) $('#rReopen').onclick = async () => {
+      if (!confirm(`ยกเลิกการยืนยันผลงาน ${j.code}?`)) return;
+      const { error: e } = await sb.from('survey_jobs').update({ status: 'open' }).eq('id', j.id);
+      if (e) return toast(e.message); toast('ยกเลิกการยืนยันแล้ว'); S.jobs = null; viewReport();
+    };
+  } else {
+    c.innerHTML = `<label class="lb" for="rCounters" style="margin-top:0">ชื่อผู้ตรวจนับ *</label>
+      <textarea class="input" id="rCounters" rows="2" placeholder="เช่น Atiwat.su, Somchai.ja">${esc(j.counters || j.surveyors || '')}</textarea>
+      <div class="help">ดึงจากผู้ที่บันทึกผลในงานนี้ให้แล้ว แก้ไขหรือเพิ่มชื่อได้</div>
+      <label class="lb" for="rNote">หมายเหตุ</label><textarea class="input" id="rNote" rows="2"></textarea>
+      ${left ? `<div class="err">ยังไม่สำรวจ ${fmtN(left)} รายการ</div>` : '<div class="okmsg">สำรวจครบทุกรายการแล้ว</div>'}
+      ${isAdmin ? '<button class="btn primary block" id="rGo" type="button" style="margin-top:12px">ยืนยันผลสำรวจ</button>'
+        : '<div class="muted small" style="margin-top:12px">เฉพาะ Admin กดยืนยันผลได้ แจ้ง Admin เมื่อสำรวจครบ</div>'}`;
+    if (isAdmin) $('#rGo').onclick = async () => {
+      const counters = $('#rCounters').value.trim();
+      if (!counters) return toast('กรอกชื่อผู้ตรวจนับ');
+      if (!confirm(`${left ? `ยังไม่สำรวจ ${fmtN(left)} รายการ\n` : ''}ยืนยันผลงาน ${j.code}? หลังยืนยันจะบันทึกผลเพิ่มในงานนี้ไม่ได้ จนกว่าจะยกเลิกการยืนยัน`)) return;
+      const { error: e } = await sb.from('survey_jobs').update({ status: 'confirmed', counters, confirm_note: $('#rNote').value.trim() || null }).eq('id', j.id);
+      if (e) return toast(e.message); toast('ยืนยันผลสำรวจแล้ว'); S.jobs = null; viewReport();
+    };
+  }
+}
+
+// ---------- พิมพ์สรุปรายงาน ----------
+async function viewPrint() {
+  const v = $('#view');
+  if (!await pickReportJob(v, 'พิมพ์สรุปรายงานผลสำรวจ')) return;
+  v.innerHTML = `<div class="noprint"><h2 class="title">พิมพ์สรุปรายงานผลสำรวจ</h2>
+      <select id="pJob" aria-label="งานสำรวจ">${jobOptions(S.jobId)}</select>
+      <div class="seg" id="pMode" style="margin-top:10px"><button type="button" data-m="all">ทุกรายการ</button><button type="button" data-m="issue">เฉพาะที่ต้องติดตาม</button></div>
+      <button class="btn primary block" id="pGo" type="button" style="margin-top:10px" disabled>🖨 พิมพ์ / บันทึกเป็น PDF</button>
+      <p class="muted small">ตัวอย่างรายงานอยู่ด้านล่าง ขนาด A4 แนวนอน ในหน้าต่างพิมพ์เลือก “บันทึกเป็น PDF” เพื่อเก็บไฟล์ได้</p></div>
+    <div class="doc" id="doc"><div class="loading">กำลังเตรียมรายงาน…</div></div>`;
+  const paintMode = () => v.querySelectorAll('#pMode button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === S.printMode)));
+  paintMode();
+  $('#pJob').onchange = e => { setJob(e.target.value); viewPrint(); };
+  $('#pMode').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; S.printMode = b.dataset.m; paintMode(); build(); };
+  $('#pGo').onclick = () => window.print();
+  let seq = 0;
+  async function build() {
+    const my = ++seq, doc = $('#doc'); $('#pGo').disabled = true;
+    doc.innerHTML = '<div class="loading">กำลังเตรียมรายงาน…</div>';
+    const { data: j, error } = await sb.from('survey_job_summary').select('*').eq('id', S.jobId).single();
+    if (error) { doc.innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    const rows = [];
+    for (let from = 0; ; from += 1000) {
+      let q = sb.from('survey_job_items').select('company_code,asset_no,sub_no,description,location,note,result,location_found,holder,remark,surveyed_by_name,surveyed_at').eq('job_id', j.id);
+      if (S.printMode === 'issue') q = q.or('result.is.null,result.neq.found_ok');
+      const { data, error: e } = await q.order('company_code').order('asset_no').order('sub_no').range(from, from + 999);
+      if (my !== seq) return;
+      if (e) { doc.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+      rows.push(...data); doc.innerHTML = `<div class="loading">กำลังเตรียมรายงาน… ${fmtN(rows.length)} รายการ</div>`;
+      if (data.length < 1000) break;
+    }
+    const left = j.total - j.surveyed;
+    const counters = (j.counters || j.surveyors || '').split(/\s*,\s*/).filter(Boolean);
+    const sign = (role, names) => `<div class="sg"><div class="ln"></div><div>(${names || '..............................................'})</div><div>${role}</div><div>วันที่ ......../......../............</div></div>`;
+    doc.innerHTML = `
+      <div class="dh"><div><div class="dt">รายงานสรุปผลการตรวจนับสินทรัพย์ถาวร</div><div class="mono">${esc(j.code)}</div></div>
+        <div class="r small">พิมพ์เมื่อ ${fmtDT(new Date().toISOString())}<br>${j.status === 'confirmed' ? `ยืนยันผลแล้ว ${fmtDT(j.confirmed_at)}<br>โดย ${esc(j.confirmed_by_name || '')}` : '<b>ยังไม่ยืนยันผล</b>'}</div></div>
+      <table class="di"><tr><th>ชื่องาน</th><td>${esc(j.title)}</td><th>ประเภท</th><td>${JOB_TYPE[j.job_type].label} · ${JOB_TYPE[j.job_type].th}</td></tr>
+        <tr><th>ขอบเขต</th><td>${esc(jobScopeText(j))}</td><th>กำหนดเสร็จ</th><td>${j.due_date ? fmtD(j.due_date) : '–'}</td></tr>
+        <tr><th>ผู้ตรวจนับ</th><td>${esc(counters.join(', ') || '–')}</td><th>สร้างโดย</th><td>${esc(j.created_by_name || '–')} ${fmtDT(j.created_at)}</td></tr></table>
+      <div class="ds">
+        ${[['ทั้งหมด', j.total, ''], ['สำรวจแล้ว', j.surveyed, fmtP(pct(j.surveyed, j.total))], ...Object.entries(RESULT).map(([k, r]) => [r.label, j[k], fmtP(pct(j[k], j.total))]),
+          ['ยังไม่สำรวจ', left, fmtP(pct(left, j.total))]].map(([l, n, p]) => `<div><span>${l}</span><b>${fmtN(n)}</b><small>${p}</small></div>`).join('')}</div>
+      ${j.confirm_note ? `<p><b>หมายเหตุ:</b> ${esc(j.confirm_note)}</p>` : ''}
+      <div class="dsub">${S.printMode === 'issue' ? 'รายการที่ต้องติดตาม (ยังไม่สำรวจ / ชำรุด / ไม่พบ / อื่นๆ)' : 'รายละเอียดทุกรายการ'} · ${fmtN(rows.length)} รายการ</div>
+      <table class="dtab"><thead><tr><th>#</th><th>Co.</th><th>Asset No.</th><th>Description</th><th>Location (S/4HANA)</th><th>ผลสำรวจ</th><th>พบที่ / ผู้ถือครอง / หมายเหตุ</th><th>ผู้สำรวจ</th><th>วันที่</th></tr></thead>
+        <tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(r.company_code)}</td><td class="mono">${esc(r.asset_no)}-${r.sub_no}</td><td>${esc(r.description)}</td>
+          <td>${esc(r.location || '')}${r.note ? ' ' + esc(r.note) : ''}</td><td class="${r.result ? 'r-' + r.result : 'r-none'}">${r.result ? RESULT[r.result].label : 'ยังไม่สำรวจ'}</td>
+          <td>${esc([r.location_found, r.holder, r.remark].filter(Boolean).join(' · '))}</td><td>${esc(r.surveyed_by_name || '')}</td><td>${r.surveyed_at ? fmtD(r.surveyed_at.slice(0, 10)) : ''}</td></tr>`).join('')}</tbody></table>
+      <div class="sign">${sign('ผู้ตรวจนับ', esc(counters.join(', ')))}${sign('ผู้สอบทาน')}${sign('ผู้อนุมัติ')}</div>`;
+    $('#pGo').disabled = false;
+  }
+  build();
 }
 
 // ---------- บัญชี ----------
