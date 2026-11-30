@@ -6,16 +6,23 @@ const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, {
 });
 
 // ---------- กติกา User Name / Password ----------
-const NAME_RE = /^([A-Za-z][A-Za-z .'-]{0,48}[A-Za-z]|[A-Za-z])$/;
-const EMP_RE = /^\d{3,12}$/;
-const PASS_RE = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z\d]{6,8}$/;
-const emailFor = emp => `${emp}@${CFG.emailDomain}`;
-function parseUsername(s) {
-  const t = String(s || '').trim();
-  const m = /^(.*?)\s*\(\s*(\d{3,12})\s*\)$/.exec(t);
-  if (m) return { name: m[1].trim(), emp: m[2] };
-  if (EMP_RE.test(t)) return { name: '', emp: t };
-  return null;
+// User Name = ชื่อภาษาอังกฤษ + "." + 2 ตัวอักษรแรกของนามสกุล เช่น Atiwat.su
+const USER_RE = /^[A-Za-z][A-Za-z'-]*(?: [A-Za-z'-]+)*\.[A-Za-z]{2}$/;
+const EMP_RE = /^[A-Za-z0-9]{4,10}$/;
+// 6–16 ตัว ต้องมีพิมพ์เล็ก พิมพ์ใหญ่ และตัวเลข
+const PASS_RE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)[A-Za-z\d]{6,16}$/;
+const PASS_MSG = 'Password ต้องยาว 6–16 ตัว มีตัวพิมพ์เล็ก ตัวพิมพ์ใหญ่ และตัวเลข';
+const cleanUser = s => String(s || '').trim().replace(/\s+/g, ' ');
+const cleanEmp = s => String(s || '').trim().toUpperCase();
+const emailFor = (emp, user) => `${emp}.${user}@${CFG.emailDomain}`.toLowerCase();
+const passChecks = p => ({ len: p.length >= 6 && p.length <= 16, lower: /[a-z]/.test(p), upper: /[A-Z]/.test(p),
+  digit: /\d/.test(p), only: p.length > 0 && /^[A-Za-z\d]+$/.test(p) });
+const RULES_HTML = `<ul class="rules" id="pwRules">
+  <li data-r="len">6–16 ตัว</li><li data-r="lower">มีตัวพิมพ์เล็ก (a–z)</li><li data-r="upper">มีตัวพิมพ์ใหญ่ (A–Z)</li>
+  <li data-r="digit">มีตัวเลข (0–9)</li><li data-r="only">ใช้เฉพาะตัวอักษรภาษาอังกฤษและตัวเลข</li></ul>`;
+function bindRules(input, root = document) {
+  const upd = () => { const r = passChecks(input.value); root.querySelectorAll('#pwRules li').forEach(li => li.classList.toggle('ok', r[li.dataset.r])); };
+  input.addEventListener('input', upd);
 }
 
 // ---------- ข้อความ / รูปแบบ ----------
@@ -66,17 +73,29 @@ async function boot() {
   if (!ok) return renderAuth('login');
   renderShell();
 }
-async function loadMe(expectName) {
+async function loadMe() {
   const { data: { user } } = await sb.auth.getUser();
   if (!user) return false;
   const { data: p, error } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
   if (error || !p) { await sb.auth.signOut(); return false; }
-  if (!p.active) { await sb.auth.signOut(); throw new Error('บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ'); }
-  if (expectName && expectName.toLowerCase() !== p.name_en.toLowerCase()) {
-    await sb.auth.signOut(); throw new Error('User Name ไม่ตรงกับรหัสพนักงาน');
-  }
+  if (!p.active) { await sb.auth.signOut(); throw new Error('บัญชีนี้ถูกปิดสิทธิ์การใช้งาน กรุณาติดต่อผู้ดูแลระบบ'); }
   S.me = p; return true;
 }
+
+const GUIDE_HTML = `<details class="card guide" id="guide">
+  <summary><b>วิธีสร้างบัญชีและขอสิทธิ์ใช้งาน</b></summary>
+  <ol>
+    <li><b>ขอสิทธิ์ก่อนสร้างบัญชี</b> แจ้งผู้ดูแลระบบ (Admin) ฝ่ายบัญชีทรัพย์สิน พร้อมชื่อ–นามสกุล รหัสพนักงาน และบริษัท
+      Admin จะเปิดสิทธิ์ให้ตามรายชื่อพนักงาน</li>
+    <li><b>User Name</b> = ชื่อภาษาอังกฤษ ตามด้วยจุด และ 2 ตัวอักษรแรกของนามสกุลภาษาอังกฤษ<br>
+      เช่น Atiwat Suktam → <span class="mono">Atiwat.su</span> (ตัวพิมพ์เล็ก/ใหญ่ไม่มีผล)</li>
+    <li><b>รหัสพนักงาน</b> ตามที่อยู่ในระบบ HR เช่น <span class="mono">220358</span></li>
+    <li><b>Password</b> ตั้งเอง ยาว 6–16 ตัว ต้องมีตัวพิมพ์เล็ก ตัวพิมพ์ใหญ่ และตัวเลข เช่น <span class="mono">Ab1234</span></li>
+    <li>กด <b>สร้างบัญชีใหม่</b> กรอกข้อมูลตามข้อ 2–4 ระบบจะตรวจกับรายชื่อพนักงานแล้วเข้าสู่ระบบให้ทันที</li>
+    <li><b>ลืม Password</b> ติดต่อ Admin เพื่อตั้ง Password ใหม่ แล้วเปลี่ยนเองได้ที่แท็บ “บัญชี”</li>
+  </ol>
+  <p class="small muted">ระบบตรวจว่า User Name และรหัสพนักงานตรงกับรายชื่อที่ Admin เปิดสิทธิ์ ถ้าชื่อภาษาอังกฤษในระบบสะกดต่างจากที่ใช้ ให้แจ้ง Admin แก้ไข</p>
+</details>`;
 
 function renderAuth(mode, msg) {
   const signup = mode === 'signup';
@@ -86,71 +105,50 @@ function renderAuth(mode, msg) {
       <div class="beta">App อยู่ระหว่างการทดลองใช้งาน</div></div>
     <form class="card" id="authForm" novalidate>
       <h2 class="title" style="margin-top:0">${signup ? 'สร้างบัญชีใหม่' : 'เข้าสู่ระบบ'}</h2>
-      ${signup ? `
-        <label class="lb" for="suName">ชื่อภาษาอังกฤษ</label>
-        <input class="input" id="suName" autocomplete="given-name" autocapitalize="words" placeholder="เช่น Somchai" required>
-        <label class="lb" for="suEmp">รหัสพนักงาน</label>
-        <input class="input mono" id="suEmp" inputmode="numeric" pattern="\\d*" placeholder="เช่น 220304" required>
-        <div class="preview" id="suPreview">User Name: –</div>
-        <label class="lb" for="suPass">Password</label>
-        <input class="input" id="suPass" type="password" autocomplete="new-password" required>
-        <ul class="rules" id="suRules">
-          <li data-r="len">6–8 ตัว</li><li data-r="alpha">มีตัวอักษรภาษาอังกฤษ</li>
-          <li data-r="digit">มีตัวเลข</li><li data-r="only">ใช้เฉพาะตัวอักษรและตัวเลข</li></ul>
-        <label class="lb" for="suPass2">ยืนยัน Password</label>
-        <input class="input" id="suPass2" type="password" autocomplete="new-password" required>
-      ` : `
-        <label class="lb" for="liUser">User Name</label>
-        <input class="input" id="liUser" autocomplete="username" autocapitalize="none" placeholder="ชื่อภาษาอังกฤษ(รหัสพนักงาน)" required>
-        <div class="help">เช่น Somchai(220304)</div>
-        <label class="lb" for="liPass">Password</label>
-        <input class="input" id="liPass" type="password" autocomplete="current-password" required>
-      `}
+      <label class="lb" for="aUser">User Name</label>
+      <input class="input" id="aUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="เช่น Atiwat.su" required>
+      <div class="help">ชื่อภาษาอังกฤษ.2 ตัวแรกของนามสกุล</div>
+      <label class="lb" for="aEmp">รหัสพนักงาน</label>
+      <input class="input mono" id="aEmp" inputmode="text" autocapitalize="characters" autocomplete="off" placeholder="เช่น 220358" required>
+      <label class="lb" for="aPass">Password</label>
+      <input class="input" id="aPass" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required>
+      ${signup ? `${RULES_HTML}
+        <label class="lb" for="aPass2">ยืนยัน Password</label>
+        <input class="input" id="aPass2" type="password" autocomplete="new-password" required>` : ''}
       <div class="err" id="authErr" ${msg ? '' : 'hidden'}>${esc(msg || '')}</div>
       <button class="btn primary block" id="authBtn" style="margin-top:18px">${signup ? 'สร้างบัญชี' : 'เข้าสู่ระบบ'}</button>
     </form>
     <div class="switch">${signup ? 'มีบัญชีแล้ว?' : 'ยังไม่มีบัญชี?'}
       <button class="link" id="authSwitch" type="button">${signup ? 'เข้าสู่ระบบ' : 'สร้างบัญชีใหม่'}</button></div>
+    ${GUIDE_HTML}
   </div>`;
   $('#authSwitch').onclick = () => renderAuth(signup ? 'login' : 'signup');
+  if (signup) { bindRules($('#aPass')); $('#guide').open = true; }
   const showErr = m => { const e = $('#authErr'); e.textContent = m; e.hidden = !m; };
-
-  if (signup) {
-    const upd = () => {
-      const n = $('#suName').value.trim().replace(/\s+/g, ' '), e = $('#suEmp').value.trim(), p = $('#suPass').value;
-      $('#suPreview').textContent = 'User Name: ' + (n || e ? `${n || '…'}(${e || '…'})` : '–');
-      const r = { len: p.length >= 6 && p.length <= 8, alpha: /[A-Za-z]/.test(p), digit: /\d/.test(p), only: p.length > 0 && /^[A-Za-z\d]+$/.test(p) };
-      $('#suRules').querySelectorAll('li').forEach(li => li.classList.toggle('ok', r[li.dataset.r]));
-    };
-    ['suName', 'suEmp', 'suPass'].forEach(id => $('#' + id).addEventListener('input', upd));
-  }
 
   $('#authForm').onsubmit = async ev => {
     ev.preventDefault(); showErr('');
     const btn = $('#authBtn'); btn.disabled = true;
+    const user = cleanUser($('#aUser').value), emp = cleanEmp($('#aEmp').value), pass = $('#aPass').value;
     try {
+      if (!USER_RE.test(user)) throw new Error('User Name ต้องเป็น ชื่อภาษาอังกฤษ.2 ตัวแรกของนามสกุล เช่น Atiwat.su');
+      if (!EMP_RE.test(emp)) throw new Error('กรอกรหัสพนักงาน');
       if (signup) {
-        const name = $('#suName').value.trim().replace(/\s+/g, ' '), emp = $('#suEmp').value.trim();
-        const pass = $('#suPass').value, pass2 = $('#suPass2').value;
-        if (!NAME_RE.test(name)) throw new Error('ชื่อต้องเป็นตัวอักษรภาษาอังกฤษ');
-        if (!EMP_RE.test(emp)) throw new Error('รหัสพนักงานต้องเป็นตัวเลข 3–12 หลัก');
-        if (!PASS_RE.test(pass)) throw new Error('Password ต้องมีทั้งตัวอักษรภาษาอังกฤษและตัวเลข ยาว 6–8 ตัว');
-        if (pass !== pass2) throw new Error('Password ทั้งสองช่องไม่ตรงกัน');
+        if (!PASS_RE.test(pass)) throw new Error(PASS_MSG);
+        if (pass !== $('#aPass2').value) throw new Error('Password ทั้งสองช่องไม่ตรงกัน');
         btn.textContent = 'กำลังสร้างบัญชี…';
-        const { data, error } = await sb.functions.invoke('account', { body: { action: 'signup', username: `${name}(${emp})`, password: pass } });
+        const { data, error } = await sb.functions.invoke('account', { body: { action: 'signup', username: user, emp_id: emp, password: pass } });
         if (error) { let m = errText(error); try { m = (await error.context.json()).error || m; } catch {} throw new Error(m); }
         if (!data?.ok) throw new Error(data?.error || 'สร้างบัญชีไม่สำเร็จ');
-        const { error: e2 } = await sb.auth.signInWithPassword({ email: emailFor(emp), password: pass });
+        const { error: e2 } = await sb.auth.signInWithPassword({ email: emailFor(emp, user), password: pass });
         if (e2) throw e2;
-        await loadMe(); toast('สร้างบัญชี ' + data.username + ' แล้ว'); renderShell();
+        await loadMe(); toast(`สร้างบัญชี ${data.username} แล้ว${data.role === 'admin' ? ' (Admin)' : ''}`); renderShell();
       } else {
-        const u = parseUsername($('#liUser').value), pass = $('#liPass').value;
-        if (!u) throw new Error('กรอก User Name ในรูปแบบ ชื่อภาษาอังกฤษ(รหัสพนักงาน)');
         if (!pass) throw new Error('กรอก Password');
         btn.textContent = 'กำลังเข้าสู่ระบบ…';
-        const { error } = await sb.auth.signInWithPassword({ email: emailFor(u.emp), password: pass });
-        if (error) throw new Error(/invalid/i.test(error.message) ? 'User Name หรือ Password ไม่ถูกต้อง' : error.message);
-        await loadMe(u.name); renderShell();
+        const { error } = await sb.auth.signInWithPassword({ email: emailFor(emp, user), password: pass });
+        if (error) throw new Error(/invalid/i.test(error.message) ? 'User Name รหัสพนักงาน หรือ Password ไม่ถูกต้อง' : error.message);
+        await loadMe(); renderShell();
       }
     } catch (e) { showErr(errText(e)); btn.disabled = false; btn.textContent = signup ? 'สร้างบัญชี' : 'เข้าสู่ระบบ'; }
   };
@@ -292,10 +290,12 @@ async function openAsset(id) {
     <div class="sec">ข้อมูลสินทรัพย์</div>
     <dl class="kv">${kv('Asset Class', a.asset_class + (CLASS_NAME[a.asset_class] ? ' · ' + CLASS_NAME[a.asset_class] : ''))}
       ${kv('Description 2', a.description2)}${kv('Inventory No.', a.inventory_no, 1)}${kv('ทะเบียนรถ', a.license_plate, 1)}
-      ${kv('Asset Status', a.status, 1)}${kv('วันที่ Capitalize', fmtD(a.cap_date), 1)}${kv('อายุการใช้งาน', a.useful_life ? a.useful_life + ' ปี' : '')}</dl>
+      ${kv('Asset Status', a.status ? a.status + (a.status_name ? ' · ' + a.status_name : '') : '')}${kv('Lifecycle', a.lifecycle)}${kv('วันที่ Capitalize', fmtD(a.cap_date), 1)}${kv('อายุการใช้งาน', a.useful_life ? a.useful_life + ' ปี' : '')}</dl>
     <div class="sec">ที่ตั้งและผู้รับผิดชอบ</div>
     <dl class="kv">${kv('Location', a.location, 1)}${kv('หมายเหตุ', a.note)}${kv('ผู้ถือครอง', a.personnel)}
       ${kv('Cost Center', a.cost_center, 1)}${kv('Profit Center', a.profit_center, 1)}${kv('WBS', a.wbs, 1)}</dl>
+    ${a.lease_text || a.agreement_no ? `<div class="sec">สัญญาเช่าซื้อ / เงินกู้</div>
+    <dl class="kv">${kv('ประเภทสัญญา', a.lease_text)}${kv('Agreement No.', a.agreement_no, 1)}${kv('Lease Start', fmtD(a.lease_start), 1)}${kv('Lease End', fmtD(a.lease_end), 1)}</dl>` : ''}
     <div class="sec">ประวัติการสำรวจ (${fmtN(hist?.length || 0)})</div>
     <div class="list" id="hist">${(hist || []).map(h => histCard(h)).join('') || '<div class="muted small">ยังไม่มีการสำรวจ</div>'}</div>`;
   $('.body', sh.el).innerHTML = body;
@@ -431,14 +431,14 @@ function viewAdmin() {
     <div class="tiles">
       <button class="tile" id="tImport" type="button"><b>นำเข้าไฟล์ S/4HANA</b><span>อัปโหลด CSV เพื่อเพิ่ม/อัปเดตสินทรัพย์ทั้งชุด</span></button>
       <button class="tile" id="tAdd" type="button"><b>เพิ่มสินทรัพย์</b><span>เพิ่มรายการใหม่ทีละรายการ</span></button>
-      <button class="tile" id="tUsers" type="button"><b>ผู้ใช้งาน</b><span>กำหนดสิทธิ์ admin / user ระงับบัญชี ตั้งรหัสผ่านใหม่</span></button>
-      <button class="tile" id="tAllow" type="button"><b>รหัสพนักงานที่สมัครได้</b><span>จำกัดว่าใครสร้างบัญชีได้</span></button>
+      <button class="tile" id="tUsers" type="button"><b>บัญชีผู้ใช้</b><span>บัญชีที่สร้างแล้ว ตั้ง Password ใหม่ให้ผู้ใช้</span></button>
+      <button class="tile" id="tAllow" type="button"><b>รายชื่อพนักงานและสิทธิ์</b><span>เปิด/ปิดสิทธิ์สมัคร ตั้ง Admin นำเข้ารายชื่อพนักงาน</span></button>
     </div>
     <p class="muted small" style="margin-top:14px">แก้ไขหรือลบสินทรัพย์รายตัวได้จากหน้ารายละเอียดสินทรัพย์ในแท็บค้นหา</p>`;
   $('#tImport').onclick = openImport;
   $('#tAdd').onclick = () => openAssetForm(null, () => { S.rows = []; });
   $('#tUsers').onclick = openUsers;
-  $('#tAllow').onclick = openAllow;
+  $('#tAllow').onclick = openStaff;
 }
 
 const ASSET_FIELDS = [
@@ -482,8 +482,10 @@ function openAssetForm(a, done) {
   }
 }
 
-// นำเข้า CSV จาก S/4HANA (รองรับไฟล์ภาษาไทย TIS-620 และ UTF-8)
-const CSV_MAP = {
+// นำเข้า CSV จาก S/4HANA รองรับ 2 รูปแบบ
+//  - Asset Master Data (UTF-8, มี "Main Asset Number"): อัปเดตชื่อ สถานะ ผู้ถือครอง สัญญา ฯลฯ โดยไม่แตะ Location/Cost Center/ค่าเสื่อมเดิม
+//  - Fixed Assets รูปแบบเดิม (TIS-620): อัปเดต Location, Cost Center, WBS, ทะเบียนรถ และค่าเสื่อม
+const CSV_MAP_OLD = {
   'Company Code': 'company_code', 'Company Name': 'company_name', 'Asset Number': 'asset_no', 'Asset Subnumber': 'sub_no',
   'Asset Class': 'asset_class', 'Asset Description': 'description', 'Asset Description 2': 'description2', 'Inventory Number': 'inventory_no',
   'Asset Capitalization Date': 'cap_date', 'Additional Note': 'note', 'Asset Status': 'status', 'Personnel Number': 'personnel',
@@ -502,58 +504,89 @@ function parseCsv(t) {
   if (f || r.length) { r.push(f); rows.push(r); }
   return rows.filter(x => x.length > 1 || x[0]);
 }
-const isoDate = d => { const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(d || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+async function readCsvFile(file) {
+  const buf = await file.arrayBuffer();
+  let txt = new TextDecoder('utf-8').decode(buf);
+  if (txt.includes('�')) txt = new TextDecoder('windows-874').decode(buf);
+  const [head, ...body] = parseCsv(txt.replace(/^﻿/, ''));
+  const h = head.map(x => x.trim());
+  return body.filter(r => r.length === h.length).map(r => Object.fromEntries(h.map((k, i) => [k, (r[i] ?? '').trim()])));
+}
+const isoDate = d => { const m = /^(\d{2})\.(\d{2})\.(\d{4})/.exec(d || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : null; };
+const codeName = v => { const m = /^(\S+)\s+\((.*)\)$/.exec(v || ''); return m ? [m[1], m[2]] : [v || null, null]; };
+const nz = v => (v === '' || v == null ? null : v);
+function mapAssetRow(g, isNew) {
+  if (isNew) {
+    const [cc, cn] = codeName(g['Company Code']), [cls, clsName] = codeName(g['Asset Class']), [st, stName] = codeName(g['AssetStatus']);
+    return {
+      company_code: cc, company_name: cn, asset_no: g['Main Asset Number'], sub_no: Number(g['Asset Subnumber']) || 0,
+      asset_class: nz(cls), class_name: nz(clsName), description: nz(g['Asset Description']), description2: nz(g['Additional Description']),
+      inventory_no: nz(g['Inventory Number']), note: nz(g['Additional Note']), status: nz(st), status_name: nz(stName),
+      personnel: nz(g['Personnel Number']), lifecycle: nz(g['Lifecycle Status']),
+      s4_created_at: isoDate(g['Created At (Asia, Bangkok)']), s4_created_by: nz(g['Created By']),
+      s4_changed_at: isoDate(g['Changed At (Asia, Bangkok)']), s4_changed_by: nz(g['Changed By']),
+      lease_text: nz(g['LeasingText']), agreement_no: nz(g['AgreementNo']), agreement_date: isoDate(g['AgreementDate']),
+      lease_start: isoDate(g['LeaseStartDate']), lease_end: isoDate(g['LeaseEndDate']), supplier: nz(g['Supplier']),
+      legacy_no: g['Legacy Main Number'] ? `${g['Legacy Company Code']}-${g['Legacy Main Number']}-${g['Legacy Subnumber']}` : null,
+      serial_no: nz(g['Serial Number']),
+    };
+  }
+  const o = {};
+  for (const [h, k] of Object.entries(CSV_MAP_OLD)) if (h in g) o[k] = nz(g[h]);
+  o.sub_no = Number(o.sub_no) || 0; o.cap_date = isoDate(o.cap_date); o.dep_start = isoDate(o.dep_start);
+  o.useful_life = o.useful_life == null ? null : Number(o.useful_life) || 0;
+  o.scrap_pct = o.scrap_pct == null ? null : Number(o.scrap_pct) || 0;
+  return o;
+}
+async function upsertInChunks(table, rows, onConflict, onProgress, size = 500) {
+  for (let i = 0; i < rows.length; i += size) {
+    const { error } = await sb.from(table).upsert(rows.slice(i, i + size), { onConflict });
+    if (error) throw new Error(`แถว ${i + 1}: ${error.message}`);
+    onProgress(Math.min(i + size, rows.length));
+  }
+}
 function openImport() {
   const sh = openSheet('นำเข้าไฟล์ S/4HANA', `
-    <p>เลือกไฟล์ CSV ที่ export จาก S/4HANA (รูปแบบเดียวกับ <span class="mono">S4HANA_Fixed Assets.csv</span>)
-      ระบบจะเพิ่มรายการใหม่และอัปเดตรายการเดิมโดยใช้ Company Code + Asset Number + Subnumber ผลสำรวจเดิมยังอยู่ครบ</p>
+    <p>เลือกไฟล์ CSV ที่ export จาก S/4HANA ได้ 2 แบบ ระบบจะเพิ่มรายการใหม่และอัปเดตรายการเดิมด้วย Company Code + Asset Number + Subnumber
+      ผลสำรวจเดิมยังอยู่ครบ</p>
+    <ul class="small">
+      <li><b>Asset Master Data</b> (เช่น <span class="mono">Asset Master Data 30 Nov 2026.csv</span>) อัปเดตชื่อ สถานะ ผู้ถือครอง สัญญาเช่าซื้อ
+        โดยคง Location, Cost Center และค่าเสื่อมเดิมไว้</li>
+      <li><b>Fixed Assets</b> รูปแบบเดิม อัปเดต Location, Cost Center, WBS, ทะเบียนรถ และค่าเสื่อม</li></ul>
     <input class="input" id="iFile" type="file" accept=".csv,text/csv">
     <div id="iInfo" class="help"></div>
     <div class="prog" id="iProg" hidden><span></span></div>
     <div class="err" id="iErr" hidden></div><div class="okmsg" id="iOk" hidden></div>`,
     `<button class="btn primary" id="iGo" type="button" disabled>เริ่มนำเข้า</button>`);
   const el = sh.el; let rows = [];
+  const fail = m => { $('#iErr', el).textContent = m; $('#iErr', el).hidden = false; };
   $('#iFile', el).onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    const buf = await f.arrayBuffer();
-    let txt = new TextDecoder('utf-8').decode(buf);
-    if (txt.includes('�')) txt = new TextDecoder('windows-874').decode(buf);
-    const [head, ...body] = parseCsv(txt.replace(/^﻿/, ''));
-    const idx = Object.fromEntries(head.map((h, i) => [h.trim(), i]));
-    const missing = ['Company Code', 'Asset Number', 'Asset Description'].filter(h => !(h in idx));
-    if (missing.length) { $('#iErr', el).textContent = 'ไม่พบคอลัมน์ ' + missing.join(', '); $('#iErr', el).hidden = false; return; }
-    const seen = new Set();
-    rows = [];
-    body.forEach(r => {
-      const o = {};
-      for (const [h, k] of Object.entries(CSV_MAP)) { if (!(h in idx)) continue; const v = (r[idx[h]] ?? '').trim(); o[k] = v === '' ? null : v; }
-      if (!o.company_code || !o.asset_no) return;
-      o.sub_no = Number(o.sub_no) || 0; o.cap_date = isoDate(o.cap_date); o.dep_start = isoDate(o.dep_start);
-      o.useful_life = o.useful_life == null ? null : Number(o.useful_life) || 0;
-      o.scrap_pct = o.scrap_pct == null ? null : Number(o.scrap_pct) || 0;
-      o.updated_by = S.me.id; o.updated_at = new Date().toISOString();
-      const key = o.company_code + '|' + o.asset_no + '|' + o.sub_no;
-      if (!seen.has(key)) { seen.add(key); rows.push(o); }
-    });
-    $('#iInfo', el).textContent = `พบ ${fmtN(rows.length)} รายการ จาก ${new Set(rows.map(r => r.company_code)).size} บริษัท`;
+    $('#iErr', el).hidden = true; $('#iOk', el).hidden = true;
+    const recs = await readCsvFile(f);
+    if (!recs.length) return fail('ไม่พบข้อมูลในไฟล์');
+    const isNew = 'Main Asset Number' in recs[0];
+    if (!isNew && !('Asset Number' in recs[0] && 'Company Code' in recs[0])) return fail('ไฟล์นี้ไม่ใช่รูปแบบ Asset จาก S/4HANA');
+    const seen = new Map();
+    recs.forEach(g => { const o = mapAssetRow(g, isNew); if (!o.company_code || !o.asset_no) return;
+      o.updated_by = S.me.id; o.updated_at = new Date().toISOString(); seen.set(`${o.company_code}|${o.asset_no}|${o.sub_no}`, o); });
+    rows = [...seen.values()];
+    $('#iInfo', el).textContent = `${isNew ? 'Asset Master Data' : 'Fixed Assets รูปแบบเดิม'} · พบ ${fmtN(rows.length)} รายการ จาก ${new Set(rows.map(r => r.company_code)).size} บริษัท`;
     $('#iGo', el).disabled = !rows.length;
   };
   $('#iGo', el).onclick = async () => {
     const btn = $('#iGo', el); btn.disabled = true; $('#iProg', el).hidden = false; $('#iErr', el).hidden = true;
-    const bar = $('#iProg span', el), size = 500;
-    for (let i = 0; i < rows.length; i += size) {
-      const { error } = await sb.from('assets').upsert(rows.slice(i, i + size), { onConflict: 'company_code,asset_no,sub_no' });
-      if (error) { $('#iErr', el).textContent = `นำเข้าไม่สำเร็จที่แถว ${i + 1}: ${error.message}`; $('#iErr', el).hidden = false; btn.disabled = false; return; }
-      bar.style.width = Math.min(100, (i + size) / rows.length * 100) + '%';
-      btn.textContent = `กำลังนำเข้า ${fmtN(Math.min(i + size, rows.length))} / ${fmtN(rows.length)}`;
-    }
-    $('#iOk', el).textContent = `นำเข้า ${fmtN(rows.length)} รายการเรียบร้อย`; $('#iOk', el).hidden = false;
-    btn.textContent = 'เสร็จแล้ว'; S.rows = []; S.companies = [];
+    try {
+      await upsertInChunks('assets', rows, 'company_code,asset_no,sub_no', n => {
+        $('#iProg span', el).style.width = (n / rows.length * 100) + '%'; btn.textContent = `กำลังนำเข้า ${fmtN(n)} / ${fmtN(rows.length)}`; });
+      $('#iOk', el).textContent = `นำเข้า ${fmtN(rows.length)} รายการเรียบร้อย`; $('#iOk', el).hidden = false;
+      btn.textContent = 'เสร็จแล้ว'; S.rows = []; S.companies = [];
+    } catch (e) { fail('นำเข้าไม่สำเร็จที่' + errText(e)); btn.disabled = false; btn.textContent = 'เริ่มนำเข้า'; }
   };
 }
 
 async function openUsers() {
-  const sh = openSheet('ผู้ใช้งาน', '<div class="loading">กำลังโหลด…</div>');
+  const sh = openSheet('บัญชีผู้ใช้', '<div class="loading">กำลังโหลด…</div>');
   const body = $('.body', sh.el);
   async function load() {
     const { data, error } = await sb.from('profiles').select('*').order('created_at');
@@ -563,23 +596,27 @@ async function openUsers() {
         <div class="r"><b class="mono">${esc(u.username)}</b>
           <span>${u.role === 'admin' ? '<span class="pill p-sky">Admin</span>' : '<span class="pill p-ok">User</span>'}
           ${u.active ? '' : '<span class="pill p-crit">ระงับ</span>'}</span></div>
-        <div class="muted small">สร้างเมื่อ ${fmtDT(u.created_at)}</div>
+        <div class="muted small"><span class="mono">${esc(u.emp_id)}</span> · สร้างเมื่อ ${fmtDT(u.created_at)}</div>
         ${u.id === S.me.id ? '<div class="muted small">บัญชีของคุณ</div>' : `<div class="acts">
           <button class="btn" data-act="role" type="button">${u.role === 'admin' ? 'เปลี่ยนเป็น User' : 'ตั้งเป็น Admin'}</button>
           <button class="btn" data-act="active" type="button">${u.active ? 'ระงับบัญชี' : 'เปิดใช้งาน'}</button>
           <button class="btn" data-act="pass" type="button">ตั้ง Password ใหม่</button></div>
-          <div class="passbox" hidden><input class="input" type="text" placeholder="Password ใหม่ 6–8 ตัว อักษร+ตัวเลข" autocomplete="off">
+          <div class="passbox" hidden><input class="input" type="text" placeholder="Password ใหม่ 6–16 ตัว เล็ก+ใหญ่+ตัวเลข" autocomplete="off">
             <button class="btn primary block" data-act="passgo" type="button" style="margin-top:8px">บันทึก Password</button></div>`}
       </div>`).join('')}</div>`;
     body.querySelector('.list').onclick = async e => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       const row = b.closest('.urow'), id = row.dataset.id, u = data.find(x => x.id === id);
-      if (b.dataset.act === 'role') { const { error } = await sb.from('profiles').update({ role: u.role === 'admin' ? 'user' : 'admin' }).eq('id', id); if (error) return toast(error.message); load(); }
-      if (b.dataset.act === 'active') { const { error } = await sb.from('profiles').update({ active: !u.active }).eq('id', id); if (error) return toast(error.message); load(); }
+      if (b.dataset.act === 'role' || b.dataset.act === 'active') {
+        // สิทธิ์เก็บที่รายชื่อพนักงาน แล้ว trigger ส่งต่อไปที่บัญชี
+        const patch = b.dataset.act === 'role' ? { role: u.role === 'admin' ? 'user' : 'admin' } : { allowed: !u.active };
+        const { error } = u.staff_id ? await sb.from('staff').update(patch).eq('id', u.staff_id)
+          : await sb.from('profiles').update(b.dataset.act === 'role' ? { role: patch.role } : { active: patch.allowed }).eq('id', id);
+        if (error) return toast(error.message); load(); }
       if (b.dataset.act === 'pass') $('.passbox', row).hidden = false;
       if (b.dataset.act === 'passgo') {
         const pw = $('.passbox input', row).value;
-        if (!PASS_RE.test(pw)) return toast('Password ต้องมีตัวอักษรและตัวเลข ยาว 6–8 ตัว');
+        if (!PASS_RE.test(pw)) return toast(PASS_MSG);
         const { data: r, error } = await sb.functions.invoke('account', { body: { action: 'reset_password', user_id: id, password: pw } });
         if (error || !r?.ok) { let m = errText(error || r); try { m = (await error.context.json()).error || m; } catch {} return toast(m); }
         toast('ตั้ง Password ใหม่ให้ ' + u.username + ' แล้ว'); $('.passbox', row).hidden = true;
@@ -589,31 +626,117 @@ async function openUsers() {
   load();
 }
 
-async function openAllow() {
-  const sh = openSheet('รหัสพนักงานที่สมัครได้', `
-    <p class="small">ถ้ารายการนี้ว่าง ใครก็สร้างบัญชีได้ ถ้าเพิ่มรหัสพนักงานแล้ว จะสร้างบัญชีได้เฉพาะรหัสในรายการนี้ (บัญชีที่สร้างไว้แล้วยังใช้งานได้ตามเดิม)</p>
-    <label class="lb" for="alIn">เพิ่มรหัสพนักงาน (วางได้หลายรหัส คั่นด้วยบรรทัดใหม่ เว้นวรรค หรือจุลภาค)</label>
-    <textarea class="input mono" id="alIn" rows="4" placeholder="220304&#10;220234"></textarea>
-    <button class="btn primary block" id="alAdd" type="button" style="margin-top:10px">เพิ่มในรายการ</button>
-    <div class="count" id="alCount"></div><div class="list" id="alList"></div>`);
-  const el = sh.el;
-  async function load() {
-    const { data, error } = await sb.from('allowed_employees').select('*').order('emp_id');
-    if (error) return toast(error.message);
-    $('#alCount', el).textContent = data.length ? `${fmtN(data.length)} รหัส` : 'ยังไม่จำกัด ทุกคนสร้างบัญชีได้';
-    $('#alList', el).innerHTML = data.map(r => `<div class="urow"><div class="r"><b class="mono">${esc(r.emp_id)}</b>
-      <button class="btn danger" data-del="${esc(r.emp_id)}" type="button" style="min-height:36px;padding:4px 12px">ลบ</button></div></div>`).join('');
+// รายชื่อพนักงาน: ใครสมัครได้ (allowed) และสิทธิ์ admin/user
+function mapStaffRow(g) {
+  const v = k => nz((g[k] ?? '').trim());
+  return { emp_id: (g['EmployeeID'] || '').trim().toUpperCase(), name_en: v('Name[EN]'), lastname_en: v('Lastname[EN]'),
+    name_th: v('Name[TH]'), lastname_th: v('Lastname[TH]'), company: v('Company'), department: v('Department'), position: v('Position') };
+}
+const loginOf = s => s.name_en && s.lastname_en ? `${s.name_en.trim()}.${s.lastname_en.trim().slice(0, 2).toLowerCase()}` : '';
+function openStaff() {
+  const sh = openSheet('รายชื่อพนักงานและสิทธิ์', `
+    <div class="progress" id="stSum"><span class="muted small">กำลังโหลด…</span></div>
+    <div class="searchbox" style="margin-top:12px">${ICON.search}<input class="input" id="stQ" type="search" placeholder="ค้นหาชื่อ นามสกุล รหัสพนักงาน บริษัท"></div>
+    <div class="chips" id="stF">
+      <button class="chip" data-f="all" aria-pressed="true">ทั้งหมด</button><button class="chip" data-f="admin" aria-pressed="false">Admin</button>
+      <button class="chip" data-f="blocked" aria-pressed="false">ปิดสิทธิ์</button><button class="chip" data-f="noen" aria-pressed="false">ไม่มีชื่ออังกฤษ</button></div>
+    <div class="count" id="stCount"></div><div class="list" id="stList"></div>
+    <div class="sec">นำเข้ารายชื่อพนักงาน</div>
+    <div class="card"><p class="small" style="margin-top:0">ไฟล์ CSV รายชื่อพนักงาน (เช่น <span class="mono">SCG_StaffDirectory.csv</span>) ต้องมีคอลัมน์
+      EmployeeID, Name[EN], Lastname[EN] ระบบเพิ่มคนใหม่และอัปเดตชื่อ บริษัท แผนก โดยคงสิทธิ์ที่ตั้งไว้แล้ว คนใหม่ได้สิทธิ์ User</p>
+      <input class="input" id="stFile" type="file" accept=".csv,text/csv"><div class="help" id="stInfo"></div>
+      <div class="prog" id="stProg" hidden><span></span></div>
+      <button class="btn primary block" id="stGo" type="button" style="margin-top:10px" disabled>นำเข้ารายชื่อ</button></div>
+    <div class="sec">เพิ่มพนักงานทีละคน</div>
+    <form class="card" id="stAdd" novalidate>
+      <label class="lb" for="saEmp">รหัสพนักงาน *</label><input class="input mono" id="saEmp">
+      <label class="lb" for="saFn">ชื่อภาษาอังกฤษ *</label><input class="input" id="saFn">
+      <label class="lb" for="saLn">นามสกุลภาษาอังกฤษ *</label><input class="input" id="saLn">
+      <label class="lb" for="saTh">ชื่อ–นามสกุลภาษาไทย</label><input class="input" id="saTh">
+      <label class="lb" for="saCo">บริษัท</label><input class="input" id="saCo">
+      <button class="btn primary block" style="margin-top:12px">เพิ่มและเปิดสิทธิ์</button></form>`);
+  const el = sh.el; let filter = 'all', qT, rows = [];
+  async function sum() {
+    const c = async f => { let q = sb.from('staff').select('id', { count: 'exact', head: true }); q = f ? f(q) : q; return (await q).count || 0; };
+    const [all, ok, adm, acc] = await Promise.all([c(), c(q => q.eq('allowed', true)), c(q => q.eq('role', 'admin')),
+      sb.from('profiles').select('id', { count: 'exact', head: true }).then(r => r.count || 0)]);
+    $('#stSum', el).innerHTML = `<div class="top"><div><div class="muted small">พนักงานในรายชื่อ</div><div class="big">${fmtN(all)}</div></div>
+      <div style="text-align:right"><div class="muted small">สร้างบัญชีแล้ว</div><div class="big" style="color:var(--mint)">${fmtN(acc)}</div></div></div>
+      <div class="legend"><span>เปิดสิทธิ์ ${fmtN(ok)}</span><span>ปิดสิทธิ์ ${fmtN(all - ok)}</span><span>Admin ${fmtN(adm)}</span></div>`;
   }
-  $('#alAdd', el).onclick = async () => {
-    const ids = [...new Set($('#alIn', el).value.split(/[\s,;]+/).map(s => s.trim()).filter(s => EMP_RE.test(s)))];
-    if (!ids.length) return toast('ไม่พบรหัสพนักงานที่เป็นตัวเลข');
-    const { error } = await sb.from('allowed_employees').upsert(ids.map(emp_id => ({ emp_id })), { onConflict: 'emp_id', ignoreDuplicates: true });
-    if (error) return toast(error.message);
-    $('#alIn', el).value = ''; toast(`เพิ่ม ${ids.length} รหัสแล้ว`); load();
+  async function load() {
+    let q = sb.from('staff').select('*', { count: 'exact' }).order('emp_id').limit(50);
+    const t = $('#stQ', el).value.trim().replace(/[%_,()\\*]/g, ' ').trim();
+    if (t) q = q.or(['emp_id', 'name_en', 'lastname_en', 'name_th', 'lastname_th', 'company', 'login_name'].map(c => `${c}.ilike.*${t}*`).join(','));
+    if (filter === 'admin') q = q.eq('role', 'admin');
+    if (filter === 'blocked') q = q.eq('allowed', false);
+    if (filter === 'noen') q = q.eq('login_name', '');
+    const { data, count, error } = await q;
+    if (error) { $('#stList', el).innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    rows = data;
+    $('#stCount', el).textContent = `${fmtN(count)} คน${count > 50 ? ' (แสดง 50 คนแรก ค้นหาเพื่อหาคนอื่น)' : ''}`;
+    $('#stList', el).innerHTML = data.map(s => `<div class="urow" data-id="${s.id}">
+      <div class="r"><b class="mono">${esc(loginOf(s) || '— ไม่มีชื่ออังกฤษ —')}</b>
+        <span>${s.role === 'admin' ? '<span class="pill p-sky">Admin</span>' : '<span class="pill p-ok">User</span>'}
+        ${s.allowed ? '' : '<span class="pill p-crit">ปิดสิทธิ์</span>'}</span></div>
+      <div class="small"><span class="mono">${esc(s.emp_id)}</span> · ${esc([s.name_th, s.lastname_th].filter(Boolean).join(' '))}</div>
+      <div class="muted small">${esc(s.company || '')}${s.department ? ' · ' + esc(s.department) : ''}</div>
+      <div class="acts">
+        <button class="btn" data-act="allowed" type="button">${s.allowed ? 'ปิดสิทธิ์' : 'เปิดสิทธิ์'}</button>
+        <button class="btn" data-act="role" type="button">${s.role === 'admin' ? 'เปลี่ยนเป็น User' : 'ตั้งเป็น Admin'}</button>
+        <button class="btn" data-act="edit" type="button">แก้ชื่ออังกฤษ</button></div>
+      <div class="passbox" hidden>
+        <input class="input" data-k="name_en" value="${esc(s.name_en || '')}" placeholder="ชื่อภาษาอังกฤษ">
+        <input class="input" data-k="lastname_en" value="${esc(s.lastname_en || '')}" placeholder="นามสกุลภาษาอังกฤษ" style="margin-top:8px">
+        <button class="btn primary block" data-act="save" type="button" style="margin-top:8px">บันทึก</button></div>
+    </div>`).join('') || '<div class="empty">ไม่พบรายชื่อ</div>';
+  }
+  $('#stQ', el).addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(load, 300); });
+  $('#stF', el).onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; filter = b.dataset.f;
+    el.querySelectorAll('#stF .chip').forEach(x => x.setAttribute('aria-pressed', String(x === b))); load(); };
+  $('#stList', el).onclick = async e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const row = b.closest('.urow'), s = rows.find(x => x.id === +row.dataset.id);
+    if (b.dataset.act === 'edit') { $('.passbox', row).hidden = false; return; }
+    let patch;
+    if (b.dataset.act === 'allowed') patch = { allowed: !s.allowed };
+    if (b.dataset.act === 'role') patch = { role: s.role === 'admin' ? 'user' : 'admin' };
+    if (b.dataset.act === 'save') patch = { name_en: nz($('[data-k=name_en]', row).value.trim()), lastname_en: nz($('[data-k=lastname_en]', row).value.trim()) };
+    if (s.id === S.me.staff_id && (patch.role === 'user' || patch.allowed === false)) return toast('เปลี่ยนสิทธิ์ของตัวเองไม่ได้ ให้ Admin คนอื่นทำแทน');
+    const { error } = await sb.from('staff').update(patch).eq('id', s.id);
+    if (error) return toast(/duplicate/.test(error.message) ? 'มีพนักงานรหัสนี้ที่ใช้ User Name เดียวกันอยู่แล้ว' : error.message);
+    toast('บันทึกแล้ว'); load(); sum();
   };
-  $('#alList', el).onclick = async e => { const b = e.target.closest('[data-del]'); if (!b) return;
-    const { error } = await sb.from('allowed_employees').delete().eq('emp_id', b.dataset.del); if (error) return toast(error.message); load(); };
-  load();
+  let staffRows = [];
+  $('#stFile', el).onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const recs = await readCsvFile(f);
+    if (!recs.length || !('EmployeeID' in recs[0])) { $('#stInfo', el).textContent = 'ไม่พบคอลัมน์ EmployeeID ในไฟล์'; return; }
+    const m = new Map();
+    recs.map(mapStaffRow).filter(s => s.emp_id).forEach(s => m.set(`${s.emp_id}|${loginOf(s).toLowerCase()}`, s));
+    staffRows = [...m.values()];
+    $('#stInfo', el).textContent = `พบ ${fmtN(staffRows.length)} คน (ไม่มีชื่ออังกฤษ ${fmtN(staffRows.filter(s => !loginOf(s)).length)} คน ต้องแก้ชื่อก่อนจึงจะสร้างบัญชีได้)`;
+    $('#stGo', el).disabled = !staffRows.length;
+  };
+  $('#stGo', el).onclick = async () => {
+    const btn = $('#stGo', el); btn.disabled = true; $('#stProg', el).hidden = false;
+    try {
+      await upsertInChunks('staff', staffRows, 'emp_id,login_name', n => {
+        $('#stProg span', el).style.width = (n / staffRows.length * 100) + '%'; btn.textContent = `กำลังนำเข้า ${fmtN(n)} / ${fmtN(staffRows.length)}`; });
+      btn.textContent = 'นำเข้าเรียบร้อย'; toast(`นำเข้ารายชื่อ ${fmtN(staffRows.length)} คนแล้ว`); load(); sum();
+    } catch (e) { toast('นำเข้าไม่สำเร็จ ' + errText(e)); btn.disabled = false; btn.textContent = 'นำเข้ารายชื่อ'; }
+  };
+  $('#stAdd', el).onsubmit = async ev => {
+    ev.preventDefault();
+    const th = $('#saTh', el).value.trim().split(/\s+/);
+    const s = { emp_id: cleanEmp($('#saEmp', el).value), name_en: nz($('#saFn', el).value.trim()), lastname_en: nz($('#saLn', el).value.trim()),
+      name_th: nz(th[0] || ''), lastname_th: nz(th.slice(1).join(' ')), company: nz($('#saCo', el).value.trim()), allowed: true };
+    if (!EMP_RE.test(s.emp_id) || !s.name_en || !s.lastname_en) return toast('กรอกรหัสพนักงาน ชื่อ และนามสกุลภาษาอังกฤษ');
+    const { error } = await sb.from('staff').upsert(s, { onConflict: 'emp_id,login_name' });
+    if (error) return toast(error.message);
+    toast(`เปิดสิทธิ์ ${loginOf(s)} (${s.emp_id}) แล้ว`); ev.target.reset(); $('#stQ', el).value = s.emp_id; load(); sum();
+  };
+  sum(); load();
 }
 
 // ---------- บัญชี ----------
@@ -622,12 +745,12 @@ function viewMe() {
     <dl class="kv"><dt>User Name</dt><dd class="mono">${esc(S.me.username)}</dd><dt>ชื่อ</dt><dd>${esc(S.me.name_en)}</dd>
       <dt>รหัสพนักงาน</dt><dd class="mono">${esc(S.me.emp_id)}</dd><dt>สิทธิ์</dt><dd>${S.me.role === 'admin' ? 'Admin · เพิ่ม/แก้ไขข้อมูลได้' : 'User · ดู ค้นหา แจ้งผลสำรวจ'}</dd></dl>
     <div class="sec">เปลี่ยน Password</div>
-    <div class="card"><input class="input" id="npw" type="password" autocomplete="new-password" placeholder="Password ใหม่ 6–8 ตัว อักษร+ตัวเลข">
+    <div class="card"><input class="input" id="npw" type="password" autocomplete="new-password" placeholder="Password ใหม่ 6–16 ตัว เล็ก+ใหญ่+ตัวเลข">
       <button class="btn primary block" id="npwGo" type="button" style="margin-top:10px">บันทึก Password ใหม่</button></div>
     <button class="btn block" id="logout" type="button" style="margin-top:20px">ออกจากระบบ</button>`;
   $('#npwGo').onclick = async () => {
     const pw = $('#npw').value;
-    if (!PASS_RE.test(pw)) return toast('Password ต้องมีตัวอักษรและตัวเลข ยาว 6–8 ตัว');
+    if (!PASS_RE.test(pw)) return toast(PASS_MSG);
     const { error } = await sb.auth.updateUser({ password: pw });
     if (error) return toast(error.message);
     $('#npw').value = ''; toast('เปลี่ยน Password แล้ว');
